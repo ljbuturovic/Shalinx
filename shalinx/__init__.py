@@ -1,0 +1,1 @@
+"""Shalinx desktop music recognition."""
