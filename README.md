@@ -6,22 +6,27 @@ Shalinx identifies music playing through your Linux desktop output. It records t
 
 - Linux with PipeWire's PulseAudio compatibility or PulseAudio
 - `ffmpeg` and `pactl` available on `PATH`
-- Python 3.12 and `uv`
+- Python 3.11 or newer and `pipx`
 - An AudD API token
 
-## Set up and launch
+## Install and launch
 
-From the Shalinx source directory, create a standalone environment using `uv pip`:
+Until the first PyPI release, install directly from this checkout:
 
 ```bash
-uv venv .venv --python 3.12 --prompt shalinx
-source .venv/bin/activate
-uv pip install -r requirements.txt
+cd ~/github/Shalinx
+pipx install .
 export AUDD_API_TOKEN='your-token-here'
-./shalinx.py
+shalinx
 ```
 
-On the development machine, the existing environment at `~/github/uenv/ushalinx/.venv` can be activated instead of creating a new one.
+After the package is published to PyPI, installation from any directory will be:
+
+```bash
+pipx install shalinx
+```
+
+If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. The `AUDD_API_TOKEN` environment variable must be available when you launch the app.
 
 Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. It opens song links with your default browser. Click the trash icon beside a history entry to remove it after confirmation.
 
@@ -29,9 +34,11 @@ History rows show cover thumbnails from AudD's song links when available, includ
 
 History is stored in `${XDG_DATA_HOME:-~/.local/share}/shalinx/history.sqlite3`. The AudD token is read from the environment and is never stored in the database. The database does store AudD's full response metadata for successful matches.
 
-## Run offline tests
+## Development and offline tests
 
 ```bash
+uv venv .venv --python 3.12 --prompt shalinx
+uv pip install --python .venv/bin/python -e .
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

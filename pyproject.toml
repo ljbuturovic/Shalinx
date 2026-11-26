@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shalinx"
+version = "0.1.0"
+description = "Recognize music playing on a Linux desktop"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.6,<7"]
+classifiers = [
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.urls]
+Source = "https://github.com/ljbuturovic/Shalinx"
+
+[project.scripts]
+shalinx = "shalinx.gui:run"
+
+[tool.hatch.build.targets.wheel]
+packages = ["shalinx"]
