@@ -25,7 +25,7 @@ classifiers = [
 Source = "https://github.com/ljbuturovic/Shalinx"
 
 [project.scripts]
-shalinx = "shalinx.gui:run"
+shalinx = "shalinx.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["shalinx"]

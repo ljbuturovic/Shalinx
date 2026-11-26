@@ -1,6 +1,7 @@
 """PySide6 main window and background recognition worker."""
 
 from datetime import datetime
+from importlib.metadata import version
 import os
 from pathlib import Path
 import tempfile
@@ -83,7 +84,8 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self.cloud_config = None
             config_error = str(exc)
-        self.setWindowTitle("Shalinx")
+        installed_version = version("shalinx")
+        self.setWindowTitle(f"Shalinx {installed_version}")
         self.resize(820, 620)
 
         central = QWidget()
@@ -94,7 +96,13 @@ class MainWindow(QMainWindow):
 
         heading = QLabel("Shalinx")
         heading.setObjectName("heading")
-        layout.addWidget(heading)
+        heading_row = QHBoxLayout()
+        heading_row.addWidget(heading)
+        self.version_label = QLabel(f"v{installed_version}")
+        self.version_label.setObjectName("version")
+        heading_row.addWidget(self.version_label)
+        heading_row.addStretch()
+        layout.addLayout(heading_row)
 
         cloud_row = QHBoxLayout()
         self.account_label = QLabel("Cloud sync off" if not self.cloud_config else "Signed out")
@@ -175,6 +183,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet("""
             QMainWindow { background: #f7f8fa; }
             QLabel#heading { font-size: 30px; font-weight: 700; color: #202b3a; }
+            QLabel#version { color: #64748b; padding-top: 8px; }
             QLabel#historyHeading { font-size: 18px; font-weight: 600; }
             QLabel#result { font-size: 17px; padding: 14px; background: white;
                             border: 1px solid #e3e7ed; border-radius: 8px; }

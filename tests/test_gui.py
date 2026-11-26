@@ -1,6 +1,7 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from importlib.metadata import version
 from pathlib import Path
 import tempfile
 import unittest
@@ -130,6 +131,8 @@ class GuiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with patch.dict("os.environ", {"SHALINX_RECOGNITION_MODE": "", "AUDD_API_TOKEN": ""}):
                 window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"))
+            self.assertEqual(window.windowTitle(), f"Shalinx {version('shalinx')}")
+            self.assertEqual(window.version_label.text(), f"v{version('shalinx')}")
             window.identify()
             self.assertIn("Sign in", window.status_label.text())
             self.assertIsNone(window.thread)
