@@ -126,6 +126,15 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(window.result_label.text(), "No song identified yet")
             window.close()
 
+    def test_hosted_recognition_requires_sign_in_without_a_client_audd_token(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict("os.environ", {"SHALINX_RECOGNITION_MODE": "", "AUDD_API_TOKEN": ""}):
+                window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"))
+            window.identify()
+            self.assertIn("Sign in", window.status_label.text())
+            self.assertIsNone(window.thread)
+            window.close()
+
 
 if __name__ == "__main__":
     unittest.main()

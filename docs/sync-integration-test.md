@@ -1,9 +1,11 @@
 # Shalinx v0.2 manual integration test
 
+This checks history synchronization. For v0.3 hosted recognition and quota checks, use the [hosted recognition guide](hosted-recognition.md); its default mode needs no client AudD token.
+
 Use two Linux machines, **ljubljana** and **basel**, and two different Supabase Auth users, **A** and **B**. Do not use a service-role key in either client.
 
 1. In the Supabase dashboard, create users A and B manually under Authentication → Users with confirmed email addresses and passwords. Run [`supabase/migrations/20261126_recognitions.sql`](../supabase/migrations/20261126_recognitions.sql) once in the SQL Editor. Confirm RLS is enabled and only `SELECT` and `INSERT` are granted to `authenticated` for `public.recognitions`.
-2. On both machines, install this v0.2 checkout (or a later release) and set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and each machine's own `AUDD_API_TOKEN`. Launch `shalinx`. Confirm the account label starts signed out and local recognition still works.
+2. On both machines, install the same Shalinx version. For v0.2, set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and each machine's own `AUDD_API_TOKEN`. For v0.3, the public Supabase values are bundled and hosted recognition needs the v0.3 backend deployed and enabled. Launch `shalinx` and confirm the account label starts signed out.
 3. On ljubljana, sign in as A. If prompted about older unassociated history, choose **No** for the first test. Identify one song. Confirm it appears locally and the sync status eventually shows zero pending uploads.
 4. On basel, sign in as A and click **Refresh**. Confirm the same recognition appears once, with the same timestamp and metadata. Refresh repeatedly and confirm it remains a single row. Identify another song on basel and verify it appears on ljubljana after Refresh or the 30-second poll.
 5. Temporarily block access to Supabase on basel while keeping AudD reachable. Identify a song. Confirm it remains locally with a pending upload. Restore Supabase connectivity and click **Refresh**. Confirm one cloud row appears and repeated refreshes do not create duplicates.

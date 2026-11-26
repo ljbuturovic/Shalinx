@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import time
 from urllib.parse import urlparse
 
 import keyring
@@ -12,6 +13,7 @@ from postgrest.exceptions import APIError
 from supabase import ClientOptions, create_client
 
 from .database import HistoryStore
+from .public_config import SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL
 
 
 @dataclass(frozen=True)
@@ -21,8 +23,8 @@ class CloudConfig:
 
     @classmethod
     def from_environment(cls) -> "CloudConfig | None":
-        url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-        key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
+        url = os.environ.get("SUPABASE_URL", SUPABASE_URL).strip().rstrip("/")
+        key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", SUPABASE_PUBLISHABLE_KEY).strip()
         if not url or not key:
             return None
         parsed = urlparse(url)
@@ -140,6 +142,23 @@ class SupabaseGateway:
     def persist_refreshed_session(self) -> None:
         if self.user_id:
             self.vault.save(self.client.auth.get_session())
+
+    def recognition_access_token(self) -> str:
+        if not self.user_id:
+            raise ValueError("Sign in to recognize music.")
+        session = self.client.auth.get_session()
+        if session is None:
+            raise ValueError("Session expired.")
+        if session.expires_at is None or session.expires_at < time.time() + 60:
+            refreshed = self.client.auth.refresh_session()
+            session = refreshed.session
+        if session is None or not session.access_token:
+            raise ValueError("Session expired.")
+        verified = self.client.auth.get_user(session.access_token)
+        if not verified or not verified.user or str(verified.user.id) != self.user_id:
+            raise ValueError("Session account changed.")
+        self.vault.save(session)
+        return session.access_token
 
     def insert_event(self, event: dict) -> None:
         if not self.user_id or event["user_id"] != self.user_id:

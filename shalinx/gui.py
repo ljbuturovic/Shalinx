@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QColor, QDesktopServices, QIcon, QPainter, QPixmap
@@ -19,14 +20,14 @@ from .audio import AudioCaptureError, capture_desktop_audio
 from .artwork import ArtworkLoader, thumbnail_url
 from .cloud import Account, CloudConfig, SyncReport
 from .database import HistoryStore
-from .provider import AudDProvider, RecognitionError, RecognitionProvider, Song
+from .provider import AudDProvider, HostedProvider, RecognitionError, RecognitionProvider, Song
 from .sync_worker import CloudWorker
 
 
 class RecognitionWorker(QObject):
     progress = Signal(int)
     stage = Signal(str)
-    completed = Signal(object, str)
+    completed = Signal(object, str, object)
 
     def __init__(self, provider: RecognitionProvider):
         super().__init__()
@@ -42,11 +43,11 @@ class RecognitionWorker(QObject):
             capture_desktop_audio(path, self.progress.emit)
             self.stage.emit("Identifying song…")
             song = self.provider.recognize(path)
-            self.completed.emit(song, "")
+            self.completed.emit(song, "", getattr(self.provider, "monthly_remaining", None))
         except (AudioCaptureError, RecognitionError) as exc:
-            self.completed.emit(None, str(exc))
+            self.completed.emit(None, str(exc), getattr(self.provider, "monthly_remaining", None))
         except Exception as exc:
-            self.completed.emit(None, f"Recognition failed: {exc}")
+            self.completed.emit(None, f"Recognition failed: {exc}", None)
         finally:
             if path is not None:
                 path.unlink(missing_ok=True)
@@ -56,18 +57,23 @@ class MainWindow(QMainWindow):
     cloud_sign_in_requested = Signal(str, str)
     cloud_sign_out_requested = Signal()
     cloud_sync_requested = Signal()
+    cloud_prepare_recognition_requested = Signal()
 
     def __init__(self, store: HistoryStore | None = None,
                  provider: RecognitionProvider | None = None):
         super().__init__()
         self.store = store or HistoryStore()
-        self.provider = provider or AudDProvider(os.environ.get("AUDD_API_TOKEN", ""))
+        self.direct_mode = os.environ.get("SHALINX_RECOGNITION_MODE") == "direct"
+        self.provider = provider or (
+            AudDProvider(os.environ.get("AUDD_API_TOKEN", "")) if self.direct_mode else None
+        )
         self.thread: QThread | None = None
         self.worker: RecognitionWorker | None = None
         self.close_when_finished = False
         self.current_link: str | None = None
         self.active_user_id: str | None = None
         self.recognition_user_id: str | None = None
+        self.awaiting_recognition_token = False
         self.cloud_thread: QThread | None = None
         self.cloud_worker: CloudWorker | None = None
         self.sync_in_progress = False
@@ -261,17 +267,29 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def identify(self) -> None:
-        if self.thread is not None:
+        if self.thread is not None or self.awaiting_recognition_token:
+            return
+        if self.provider is None:
+            if not self.active_user_id or self.cloud_worker is None:
+                self.status_label.setText("Sign in to identify songs with hosted recognition.")
+                return
+            self.identify_button.setEnabled(False)
+            self.awaiting_recognition_token = True
+            self.status_label.setText("Checking sign-in…")
+            self.cloud_prepare_recognition_requested.emit()
             return
         if isinstance(self.provider, AudDProvider) and not self.provider.token:
-            self.status_label.setText("Set AUDD_API_TOKEN before identifying a song.")
+            self.status_label.setText("Set AUDD_API_TOKEN for direct recognition mode.")
             return
+        self._start_recognition(self.provider)
+
+    def _start_recognition(self, provider: RecognitionProvider) -> None:
         self.identify_button.setEnabled(False)
         self.recognition_user_id = self.active_user_id
         self.progress_bar.setValue(0)
         self.progress_bar.show()
         self.thread = QThread(self)
-        self.worker = RecognitionWorker(self.provider)
+        self.worker = RecognitionWorker(provider)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.progress_bar.setValue)
@@ -283,12 +301,14 @@ class MainWindow(QMainWindow):
         self.thread.finished.connect(self.thread.deleteLater)
         self.thread.start()
 
-    @Slot(object, str)
-    def on_completed(self, song: Song | None, error: str) -> None:
+    @Slot(object, str, object)
+    def on_completed(self, song: Song | None, error: str, monthly_remaining: int | None = None) -> None:
+        allowance = (f" Monthly recognitions left: {monthly_remaining}."
+                     if monthly_remaining is not None else "")
         if error:
-            self.status_label.setText(error)
+            self.status_label.setText(error + allowance)
         elif song is None:
-            self.status_label.setText("No song recognized. Try a clearer 10-second segment.")
+            self.status_label.setText("No song recognized. Try a clearer 10-second segment." + allowance)
         else:
             try:
                 owner = self.recognition_user_id
@@ -297,7 +317,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 self.status_label.setText(f"Song identified, but history could not be saved: {exc}")
             else:
-                self.status_label.setText("Song identified and saved to history.")
+                self.status_label.setText("Song identified and saved to history." + allowance)
                 if owner == self.active_user_id and owner is not None:
                     self.request_sync()
             if owner == self.active_user_id:
@@ -335,17 +355,32 @@ class MainWindow(QMainWindow):
         self.cloud_sign_in_requested.connect(self.cloud_worker.sign_in)
         self.cloud_sign_out_requested.connect(self.cloud_worker.sign_out)
         self.cloud_sync_requested.connect(self.cloud_worker.sync)
+        self.cloud_prepare_recognition_requested.connect(self.cloud_worker.prepare_recognition)
         self.cloud_worker.auth_changed.connect(self.on_auth_changed)
         self.cloud_worker.signed_out.connect(self.on_signed_out)
         self.cloud_worker.sync_finished.connect(self.on_sync_finished)
+        self.cloud_worker.recognition_ready.connect(self.on_recognition_ready)
         self.cloud_thread.finished.connect(self.on_cloud_thread_finished)
         self.cloud_thread.finished.connect(self.cloud_worker.deleteLater)
         self.cloud_thread.finished.connect(self.cloud_thread.deleteLater)
         self.cloud_thread.start()
         self.sync_timer = QTimer(self)
-        self.sync_timer.setInterval(30_000)
+        self.sync_timer.setInterval(60_000)
         self.sync_timer.timeout.connect(self.request_sync)
         self.sync_timer.start()
+
+    @Slot(str, str, str)
+    def on_recognition_ready(self, user_id: str, token: str, error: str) -> None:
+        self.awaiting_recognition_token = False
+        if self.close_when_finished:
+            return
+        if not self.active_user_id or user_id != self.active_user_id or error:
+            self.identify_button.setEnabled(True)
+            self.status_label.setText(error or "Sign in again before identifying a song.")
+            return
+        self._start_recognition(HostedProvider(
+            self.cloud_config.url, self.cloud_config.publishable_key, token, str(uuid4())
+        ))
 
     def show_sign_in(self) -> None:
         dialog = QDialog(self)

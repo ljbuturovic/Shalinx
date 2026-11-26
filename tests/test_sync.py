@@ -1,7 +1,9 @@
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -100,6 +102,18 @@ class MigrationTests(unittest.TestCase):
             self.assertFalse(HistoryStore(path).is_session_restore_blocked(project))
 
 
+class ConfigurationTests(unittest.TestCase):
+    def test_public_project_defaults_and_environment_overrides(self):
+        with patch.dict(os.environ, {}, clear=True):
+            default = CloudConfig.from_environment()
+        self.assertEqual(default.url, "https://boqsucwgrskzaegnalss.supabase.co")
+        self.assertTrue(default.publishable_key.startswith("sb_publishable_"))
+        with patch.dict(os.environ, {"SUPABASE_URL": "http://localhost:54321",
+                                  "SUPABASE_PUBLISHABLE_KEY": "local-key"}):
+            override = CloudConfig.from_environment()
+        self.assertEqual(override, CloudConfig("http://localhost:54321", "local-key"))
+
+
 class SyncTests(unittest.TestCase):
     def test_offline_retry_keeps_one_cloud_event(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -180,6 +194,27 @@ class SyncTests(unittest.TestCase):
 
 
 class AuthenticationTests(unittest.TestCase):
+    def test_recognition_token_refreshes_before_expiry_and_checks_owner(self):
+        old = SimpleNamespace(access_token="old", expires_at=time.time() + 5)
+        fresh = SimpleNamespace(access_token="fresh", expires_at=time.time() + 3600)
+        calls = []
+        auth = SimpleNamespace(
+            get_session=lambda: old,
+            refresh_session=lambda: SimpleNamespace(session=fresh),
+            get_user=lambda token: (calls.append(token) or
+                                    SimpleNamespace(user=SimpleNamespace(id=ACCOUNT_A))),
+        )
+        vault = SimpleNamespace(save=lambda session: calls.append(session.access_token))
+        gateway = object.__new__(SupabaseGateway)
+        gateway.client = SimpleNamespace(auth=auth)
+        gateway.vault = vault
+        gateway.user_id = ACCOUNT_A
+        self.assertEqual(gateway.recognition_access_token(), "fresh")
+        self.assertEqual(calls, ["fresh", "fresh"])
+        gateway.user_id = ACCOUNT_B
+        with self.assertRaisesRegex(ValueError, "account changed"):
+            gateway.recognition_access_token()
+
     def test_unavailable_keyring_does_not_persist_tokens(self):
         with patch("shalinx.cloud.keyring.get_keyring", return_value=SimpleNamespace(priority=0)):
             vault = CredentialVault("https://example.supabase.co")

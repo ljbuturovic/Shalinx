@@ -1,13 +1,16 @@
 import json
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
 import wave
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 from shalinx.audio import has_audible_audio
 from shalinx.artwork import thumbnail_url
 from shalinx.database import HistoryStore, database_path
-from shalinx.provider import RecognitionError, parse_audd_response
+from shalinx.provider import HostedProvider, RecognitionError, parse_audd_response
 
 
 class ProviderTests(unittest.TestCase):
@@ -25,6 +28,50 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(parse_audd_response({"status": "success", "result": None}))
         with self.assertRaisesRegex(RecognitionError, "invalid token"):
             parse_audd_response({"status": "error", "error": {"error_message": "invalid token"}})
+
+    def test_hosted_provider_sends_user_jwt_and_no_audd_token(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "capture.wav"
+            audio.write_bytes(b"test wav")
+            provider = HostedProvider("https://example.supabase.co", "public-key", "user-jwt", "request-uuid")
+            response = BytesIO(json.dumps({
+                "version": 1, "code": "match", "monthly_remaining": 29,
+                "result": {"title": "Track", "artist": "Band", "song_link": "https://lis.tn/Track"},
+            }).encode())
+            with patch("shalinx.provider.urlopen", return_value=response) as urlopen:
+                match = provider.recognize(audio)
+            request = urlopen.call_args.args[0]
+            self.assertEqual(request.full_url, "https://example.supabase.co/functions/v1/recognize")
+            self.assertEqual(request.get_header("Authorization"), "Bearer user-jwt")
+            self.assertEqual(request.get_header("Apikey"), "public-key")
+            self.assertEqual(request.get_header("X-shalinx-request-id"), "request-uuid")
+            self.assertEqual(request.data, b"test wav")
+            self.assertEqual(match.artist, "Band")
+            self.assertEqual(provider.monthly_remaining, 29)
+
+    def test_hosted_provider_never_retries_ambiguous_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "capture.wav"
+            audio.write_bytes(b"wav")
+            provider = HostedProvider("https://example.supabase.co", "public-key", "jwt", "uuid")
+            with patch("shalinx.provider.urlopen", side_effect=URLError("timeout")) as urlopen:
+                with self.assertRaisesRegex(RecognitionError, "will not retry automatically"):
+                    provider.recognize(audio)
+            self.assertEqual(urlopen.call_count, 1)
+
+    def test_hosted_provider_maps_quota_and_auth_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "capture.wav"
+            audio.write_bytes(b"wav")
+            provider = HostedProvider("https://example.supabase.co", "public-key", "jwt", "uuid")
+            for status, code, message in ((429, "rate_limited", "wait a minute"),
+                                          (503, "paused", "paused"),
+                                          (401, "unauthorized", "Sign in again")):
+                error = HTTPError(provider.url, status, "error", {},
+                                  BytesIO(json.dumps({"code": code}).encode()))
+                with patch("shalinx.provider.urlopen", side_effect=error):
+                    with self.assertRaisesRegex(RecognitionError, message):
+                        provider.recognize(audio)
 
 
 class HistoryTests(unittest.TestCase):

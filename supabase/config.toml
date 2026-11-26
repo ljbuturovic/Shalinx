@@ -1,0 +1,4 @@
+project_id = "shalinx"
+
+[functions.recognize]
+verify_jwt = true

@@ -10,6 +10,7 @@ class CloudWorker(QObject):
     auth_changed = Signal(object, str)
     signed_out = Signal(str)
     sync_finished = Signal(str, object, str)
+    recognition_ready = Signal(str, str, str)
 
     def __init__(self, config: CloudConfig, store: HistoryStore):
         super().__init__()
@@ -83,3 +84,13 @@ class CloudWorker(QObject):
                     gateway.persist_refreshed_session()
                 except Exception:
                     pass
+
+    @Slot()
+    def prepare_recognition(self) -> None:
+        try:
+            token = self._gateway().recognition_access_token()
+            self.recognition_ready.emit(self.gateway.user_id, token, "")
+        except Exception:
+            self.recognition_ready.emit(
+                "", "", "Session unavailable. Check your connection, or sign out and sign in again."
+            )
