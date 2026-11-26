@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from shalinx.database import HistoryStore
+from shalinx.cloud import Account
 from shalinx.gui import MainWindow
 from shalinx.provider import Song
 
@@ -26,6 +27,11 @@ class GuiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        cloud_config = patch("shalinx.gui.CloudConfig.from_environment", return_value=None)
+        cloud_config.start()
+        self.addCleanup(cloud_config.stop)
 
     def test_background_recognition_saves_history_and_removes_temp_file(self):
         captured = []
@@ -89,6 +95,35 @@ class GuiTests(unittest.TestCase):
             cover.fill(QColor("red"))
             window.on_artwork_loaded("https://lis.tn/Track?thumb", cover)
             self.assertNotEqual(item.icon().cacheKey(), placeholder_key)
+            window.close()
+
+    def test_history_and_result_are_isolated_on_sign_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            store.add(Song("Local", "Artist", None, None, None, {}))
+            store.add(Song("Account A", "Artist", None, None, None, {}), "account-a")
+            store.add(Song("Account B", "Artist", None, None, None, {}), "account-b")
+            window = MainWindow(store, FakeProvider())
+            self.assertEqual(window.history.item(0, 1).text(), "Local")
+            with patch("shalinx.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+                window.on_auth_changed(Account("account-a", "a@example.com", False), "")
+            self.assertEqual(window.history.rowCount(), 1)
+            self.assertEqual(window.history.item(0, 1).text(), "Account A")
+            window.show_song(Song("Account A", "Artist", None, None, "https://example.com", {}))
+            window.sign_out()
+            self.assertEqual(window.history.item(0, 1).text(), "Local")
+            self.assertEqual(window.result_label.text(), "No song identified yet")
+            self.assertFalse(window.open_button.isEnabled())
+            window.close()
+
+    def test_recording_keeps_owner_when_account_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            window = MainWindow(store, FakeProvider())
+            window.recognition_user_id = "account-a"
+            window.on_completed(Song("Private", "Artist", None, None, None, {}), "")
+            self.assertEqual([row["title"] for row in store.recent("account-a")], ["Private"])
+            self.assertEqual(window.result_label.text(), "No song identified yet")
             window.close()
 
 

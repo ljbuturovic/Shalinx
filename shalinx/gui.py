@@ -6,18 +6,21 @@ from pathlib import Path
 import tempfile
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QObject, QSize, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QHeaderView, QLabel, QMainWindow,
-    QMessageBox, QProgressBar, QPushButton, QStyle, QTableWidget,
-    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFormLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from .audio import AudioCaptureError, capture_desktop_audio
 from .artwork import ArtworkLoader, thumbnail_url
+from .cloud import Account, CloudConfig, SyncReport
 from .database import HistoryStore
 from .provider import AudDProvider, RecognitionError, RecognitionProvider, Song
+from .sync_worker import CloudWorker
 
 
 class RecognitionWorker(QObject):
@@ -50,6 +53,10 @@ class RecognitionWorker(QObject):
 
 
 class MainWindow(QMainWindow):
+    cloud_sign_in_requested = Signal(str, str)
+    cloud_sign_out_requested = Signal()
+    cloud_sync_requested = Signal()
+
     def __init__(self, store: HistoryStore | None = None,
                  provider: RecognitionProvider | None = None):
         super().__init__()
@@ -59,6 +66,17 @@ class MainWindow(QMainWindow):
         self.worker: RecognitionWorker | None = None
         self.close_when_finished = False
         self.current_link: str | None = None
+        self.active_user_id: str | None = None
+        self.recognition_user_id: str | None = None
+        self.cloud_thread: QThread | None = None
+        self.cloud_worker: CloudWorker | None = None
+        self.sync_in_progress = False
+        try:
+            self.cloud_config = CloudConfig.from_environment()
+            config_error = ""
+        except ValueError as exc:
+            self.cloud_config = None
+            config_error = str(exc)
         self.setWindowTitle("Shalinx")
         self.resize(820, 620)
 
@@ -71,6 +89,33 @@ class MainWindow(QMainWindow):
         heading = QLabel("Shalinx")
         heading.setObjectName("heading")
         layout.addWidget(heading)
+
+        cloud_row = QHBoxLayout()
+        self.account_label = QLabel("Cloud sync off" if not self.cloud_config else "Signed out")
+        cloud_row.addWidget(self.account_label, 1)
+        self.sign_in_button = QPushButton("Sign in")
+        self.sign_in_button.setEnabled(self.cloud_config is not None)
+        self.sign_in_button.clicked.connect(self.show_sign_in)
+        cloud_row.addWidget(self.sign_in_button)
+        self.sign_out_button = QPushButton("Sign out")
+        self.sign_out_button.setEnabled(False)
+        self.sign_out_button.clicked.connect(self.sign_out)
+        cloud_row.addWidget(self.sign_out_button)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setEnabled(False)
+        self.refresh_button.clicked.connect(self.request_sync)
+        cloud_row.addWidget(self.refresh_button)
+        self.import_button = QPushButton("Upload local history")
+        self.import_button.setEnabled(False)
+        self.import_button.clicked.connect(self.import_local_history)
+        cloud_row.addWidget(self.import_button)
+        layout.addLayout(cloud_row)
+        self.cloud_status_label = QLabel(
+            config_error or ("Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to enable sync."
+                             if not self.cloud_config else "Cloud sync is ready. Sign in to start.")
+        )
+        self.cloud_status_label.setWordWrap(True)
+        layout.addWidget(self.cloud_status_label)
 
         self.identify_button = QPushButton("Identify song")
         self.identify_button.setObjectName("identifyButton")
@@ -133,9 +178,11 @@ class MainWindow(QMainWindow):
             QPushButton#identifyButton:disabled { background: #9ba9ca; }
         """)
         self.load_history()
+        if self.cloud_config:
+            self.start_cloud_worker()
 
     def load_history(self) -> None:
-        records = self.store.recent()
+        records = self.store.recent(self.active_user_id)
         self.history.setRowCount(len(records))
         for row_index, record in enumerate(records):
             try:
@@ -193,19 +240,24 @@ class MainWindow(QMainWindow):
     def delete_history_entry(self, record_id: int, title: str, artist: str) -> None:
         answer = QMessageBox.question(
             self, "Delete recognition",
-            f"Delete “{title}” by {artist} from history?",
+            (f"Remove “{title}” by {artist} from this device? It will remain in cloud history "
+             "and on other devices." if self.active_user_id else
+             f"Delete “{title}” by {artist} from history?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.store.delete(record_id)
+            self.store.delete(record_id, self.active_user_id)
             self.load_history()
         except Exception as exc:
             QMessageBox.warning(self, "Shalinx", f"Could not delete the history entry: {exc}")
             return
-        self.status_label.setText(f"Removed “{title}” from history.")
+        self.status_label.setText(
+            f"Removed “{title}” from this device; it remains in cloud history."
+            if self.active_user_id else f"Removed “{title}” from history."
+        )
 
     @Slot()
     def identify(self) -> None:
@@ -215,6 +267,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Set AUDD_API_TOKEN before identifying a song.")
             return
         self.identify_button.setEnabled(False)
+        self.recognition_user_id = self.active_user_id
         self.progress_bar.setValue(0)
         self.progress_bar.show()
         self.thread = QThread(self)
@@ -238,30 +291,189 @@ class MainWindow(QMainWindow):
             self.status_label.setText("No song recognized. Try a clearer 10-second segment.")
         else:
             try:
-                self.store.add(song)
+                owner = self.recognition_user_id
+                self.store.add(song, owner)
                 self.load_history()
             except Exception as exc:
                 self.status_label.setText(f"Song identified, but history could not be saved: {exc}")
             else:
                 self.status_label.setText("Song identified and saved to history.")
-            self.show_song(song)
+                if owner == self.active_user_id and owner is not None:
+                    self.request_sync()
+            if owner == self.active_user_id:
+                self.show_song(song)
+            else:
+                self.status_label.setText("Song saved under the account active when recording began.")
         self.progress_bar.hide()
+        self.recognition_user_id = None
 
     @Slot()
     def on_thread_finished(self) -> None:
         self.worker = None
         self.thread = None
         self.identify_button.setEnabled(True)
-        if self.close_when_finished:
+        if self.close_when_finished and self.cloud_thread is None:
             self.close()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.thread is not None:
+        if self.thread is not None or self.cloud_thread is not None:
             self.close_when_finished = True
-            self.status_label.setText("Finishing recognition before closing…")
+            self.status_label.setText("Finishing background work before closing…")
+            if self.cloud_thread is not None:
+                self.cloud_thread.quit()
             event.ignore()
         else:
             event.accept()
+
+    def start_cloud_worker(self) -> None:
+        self.sign_in_button.setEnabled(False)
+        self.cloud_status_label.setText("Checking saved session…")
+        self.cloud_thread = QThread(self)
+        self.cloud_worker = CloudWorker(self.cloud_config, self.store)
+        self.cloud_worker.moveToThread(self.cloud_thread)
+        self.cloud_thread.started.connect(self.cloud_worker.restore)
+        self.cloud_sign_in_requested.connect(self.cloud_worker.sign_in)
+        self.cloud_sign_out_requested.connect(self.cloud_worker.sign_out)
+        self.cloud_sync_requested.connect(self.cloud_worker.sync)
+        self.cloud_worker.auth_changed.connect(self.on_auth_changed)
+        self.cloud_worker.signed_out.connect(self.on_signed_out)
+        self.cloud_worker.sync_finished.connect(self.on_sync_finished)
+        self.cloud_thread.finished.connect(self.on_cloud_thread_finished)
+        self.cloud_thread.finished.connect(self.cloud_worker.deleteLater)
+        self.cloud_thread.finished.connect(self.cloud_thread.deleteLater)
+        self.cloud_thread.start()
+        self.sync_timer = QTimer(self)
+        self.sync_timer.setInterval(30_000)
+        self.sync_timer.timeout.connect(self.request_sync)
+        self.sync_timer.start()
+
+    def show_sign_in(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Sign in to Shalinx")
+        form = QFormLayout(dialog)
+        email = QLineEdit()
+        email.setPlaceholderText("you@example.com")
+        password = QLineEdit()
+        password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Email", email)
+        form.addRow("Password", password)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        address = email.text().strip()
+        secret = password.text()
+        password.clear()
+        if not address or not secret:
+            self.cloud_status_label.setText("Enter both email and password.")
+            return
+        self.sign_in_button.setEnabled(False)
+        self.cloud_status_label.setText("Signing in…")
+        self.cloud_sign_in_requested.emit(address, secret)
+
+    @Slot(object, str)
+    def on_auth_changed(self, account: Account | None, error: str) -> None:
+        if self.close_when_finished:
+            return
+        if error:
+            self.sign_in_button.setEnabled(True)
+            self.cloud_status_label.setText(error)
+            return
+        if account is None:
+            self.sign_in_button.setEnabled(True)
+            self.cloud_status_label.setText("Cloud sync is ready. Sign in to start.")
+            return
+        self.active_user_id = account.user_id
+        self.clear_result()
+        self.account_label.setText(f"Signed in: {account.email or account.user_id}")
+        self.sign_in_button.setEnabled(False)
+        self.sign_out_button.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        self.import_button.setEnabled(self.store.unowned_count() > 0)
+        self.cloud_status_label.setText(
+            "Signed in. Session saved in the OS credential store."
+            if account.session_saved else "Signed in. Sign in again after restarting this app."
+        )
+        self.load_history()
+        if self.store.unowned_count() and not self.store.was_claim_prompted(account.user_id):
+            self.import_local_history(first_sign_in=True)
+        self.request_sync()
+
+    def import_local_history(self, first_sign_in: bool = False) -> None:
+        if not self.active_user_id:
+            return
+        count = self.store.unowned_count()
+        if count == 0:
+            self.import_button.setEnabled(False)
+            return
+        answer = QMessageBox.question(
+            self, "Upload existing history",
+            f"Upload {count} local recognition(s) to this signed-in account? "
+            "They will then appear on your other signed-in devices.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if first_sign_in and answer in (QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No):
+            self.store.mark_claim_prompted(self.active_user_id)
+        if answer == QMessageBox.StandardButton.Yes:
+            claimed = self.store.claim_unowned(self.active_user_id)
+            self.load_history()
+            self.cloud_status_label.setText(f"Queued {claimed} local recognition(s) for upload.")
+            self.request_sync()
+        self.import_button.setEnabled(self.store.unowned_count() > 0)
+
+    def sign_out(self) -> None:
+        if not self.active_user_id:
+            return
+        self.active_user_id = None
+        self.sync_in_progress = False
+        self.clear_result()
+        self.account_label.setText("Signed out")
+        self.sign_in_button.setEnabled(False)
+        self.sign_out_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.import_button.setEnabled(False)
+        self.cloud_status_label.setText("Signing out…")
+        self.load_history()
+        self.cloud_sign_out_requested.emit()
+
+    @Slot(str)
+    def on_signed_out(self, warning: str) -> None:
+        self.sign_in_button.setEnabled(True)
+        self.cloud_status_label.setText(warning or "Signed out. Account history is hidden on this device.")
+
+    def request_sync(self) -> None:
+        if not self.active_user_id or self.cloud_worker is None or self.sync_in_progress:
+            return
+        self.sync_in_progress = True
+        self.cloud_status_label.setText("Syncing history…")
+        self.cloud_sync_requested.emit()
+
+    @Slot(str, object, str)
+    def on_sync_finished(self, user_id: str, report: SyncReport | None, error: str) -> None:
+        if not self.active_user_id or user_id != self.active_user_id:
+            return
+        self.sync_in_progress = False
+        if error:
+            pending = self.store.pending_count(self.active_user_id)
+            self.cloud_status_label.setText(f"{error} Pending uploads: {pending}.")
+            return
+        self.load_history()
+        self.cloud_status_label.setText(
+            f"Synced. Uploaded {report.uploaded}, downloaded {report.downloaded}; "
+            f"pending {report.pending}."
+        )
+
+    @Slot()
+    def on_cloud_thread_finished(self) -> None:
+        self.cloud_worker = None
+        self.cloud_thread = None
+        if self.close_when_finished and self.thread is None:
+            self.close()
 
     def show_song(self, song: Song) -> None:
         self.result_label.setText(
@@ -271,6 +483,11 @@ class MainWindow(QMainWindow):
         )
         self.current_link = song.song_link
         self.open_button.setEnabled(self._valid_link(self.current_link))
+
+    def clear_result(self) -> None:
+        self.result_label.setText("No song identified yet")
+        self.current_link = None
+        self.open_button.setEnabled(False)
 
     @Slot()
     def select_history_song(self) -> None:
