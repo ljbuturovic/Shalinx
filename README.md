@@ -11,19 +11,19 @@ Shalinx identifies music playing through your Linux desktop output. It records t
 
 ## Install and launch
 
-Until the first PyPI release, install directly from this checkout:
+Install from PyPI after a release is published:
 
 ```bash
-cd ~/github/Shalinx
-pipx install .
+pipx install shalinx
 export AUDD_API_TOKEN='your-token-here'
 shalinx
 ```
 
-After the package is published to PyPI, installation from any directory will be:
+To install directly from a local checkout instead:
 
 ```bash
-pipx install shalinx
+cd ~/github/Shalinx
+pipx install .
 ```
 
 If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. The `AUDD_API_TOKEN` environment variable must be available when you launch the app.
