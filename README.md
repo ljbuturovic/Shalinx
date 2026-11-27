@@ -1,13 +1,12 @@
 # Shalinx
 
-Shalinx identifies music playing through your Linux desktop output. It records ten seconds from the default output monitor, sends the recording to an authenticated Supabase Edge Function for recognition, and saves successful matches in SQLite. Supabase sign-in synchronizes history between devices. Hosted recognition is paused until the project administrator deploys and enables it.
+Shalinx identifies music playing through your Linux desktop output. It records ten seconds from the default output monitor, sends the recording to an authenticated Supabase Edge Function for recognition, and saves successful matches in SQLite. Sign-in synchronizes history between devices. Hosted recognition availability is controlled by the project administrator.
 
 ## Requirements
 
 - Linux with PipeWire's PulseAudio compatibility or PulseAudio
 - `ffmpeg` and `pactl` available on `PATH`
-- Python 3.10 or newer and `pipx`
-- A Shalinx account created by the project administrator
+- Python 3.11 or newer and `pipx` (`pipx` installs Shalinx's Python package dependencies)
 
 ## Install and launch
 
@@ -25,11 +24,11 @@ cd ~/github/Shalinx
 pipx install --force .
 ```
 
-If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Sign in with your Shalinx account to identify songs using hosted recognition; no AudD token is needed on your computer.
+If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Use **Sign in** to choose Apple, Google, or email/password; no AudD token is needed on your computer.
 
-The current PyPI release may be older than this v0.3 source checkout. To test the new code without publishing, install this checkout in an isolated environment with `pipx install --force .` (or `uv pip install -e .` inside a `uv` environment).
+This source checkout is v0.4.0 and may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
 
-Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. It opens song links with your default browser. Click the trash icon beside a history entry to remove it after confirmation.
+Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation.
 
 History rows show cover thumbnails from AudD's song links when available, including for previously saved matches. Artwork loads in the background and is cached under `${XDG_CACHE_HOME:-~/.cache}/shalinx/artwork`.
 
@@ -37,7 +36,7 @@ History is stored in `${XDG_DATA_HOME:-~/.local/share}/shalinx/history.sqlite3`.
 
 ## Hosted recognition (v0.3)
 
-Hosted recognition is the default. Sign in, play music, and click **Identify song**. The administrator's AudD credential stays in the Edge Function secret store; each request is subject to the server's pause switch and per-user and global quotas. The app never retries an uncertain paid request automatically. It shows the server-reported personal monthly allowance remaining after a response. A signed-out user can still view unassociated local history, but must sign in to use hosted recognition.
+Hosted recognition is the default. Sign in, play music, and click **Identify song**. The administrator's AudD credential stays in the Edge Function secret store; the free allowance is up to 30 attempts per user per month, subject to the server's pause switch, rate limit and global cap. The app never retries an uncertain paid request automatically. The status bar shows the server-reported personal monthly allowance remaining after a response, along with synchronization status. A signed-out user can still view unassociated local history, but must sign in to use hosted recognition.
 
 The public Supabase URL and publishable key are bundled in v0.3. Developers can override them with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. For explicit direct recognition with your **own** AudD credential and billing, set `SHALINX_RECOGNITION_MODE=direct` and `AUDD_API_TOKEN`; the app never silently switches to direct mode.
 
@@ -45,7 +44,7 @@ The administrator must first run the [v0.3 SQL migration](supabase/migrations/20
 
 ## Optional Supabase sync
 
-1. Create a Supabase project. In its dashboard, manually add the first test user under **Authentication → Users**. The application has no sign-up screen.
+1. Use the existing Supabase project. For browser sign-in, follow [the administrator OAuth setup guide](docs/oauth-setup.md). Google and Apple are currently disabled in the hosted project and need administrator configuration and live testing before they are available.
 2. Run [`supabase/migrations/20261126_recognitions.sql`](supabase/migrations/20261126_recognitions.sql) once in the project's SQL Editor. This creates `public.recognitions`, enables RLS, revokes anonymous table access, and grants authenticated clients only `SELECT` and `INSERT`. Do not run the migration with the desktop app.
 3. The bundled public project values work for the Shalinx project. For a different project, override them before starting Shalinx:
 
@@ -55,11 +54,11 @@ The administrator must first run the [v0.3 SQL migration](supabase/migrations/20
    shalinx
    ```
 
-Use the **Sign in** button with the manually created user's email and password. The account label shows which history is visible. **Refresh** syncs immediately; the app also syncs after recognition and every 60 seconds while signed in. Network errors leave local recognitions and pending uploads intact for retry.
+Click **Sign in** to find Apple, Google, or the secondary **Email / password** option. Clicking **Identify song** while signed out opens the same sign-in choices. Provider sign-in opens your default browser and returns to Shalinx; first-time users use the same flow as returning users. Unavailable providers are labeled in the menu until configured by the administrator. New-user provider onboarding has not yet been verified in the hosted project. Existing email/password accounts remain supported. While signed in, **Account → Linked identities** shows sign-in methods using Supabase identity data and offers linking where available. The separate **Sign out** button hides that account's local history. **Account → Refresh history** syncs immediately; the app also syncs after recognition and every 60 seconds while signed in. Network errors leave local recognitions and pending uploads intact for retry.
 
-On the first sign-in with older unassociated local history, Shalinx asks whether to assign and upload it to that account. Declining keeps it local and hidden while signed in; **Upload local history** allows a later choice. Signed-out history and each account's history are separate local views. Deleting a signed-in row hides it on that device and prevents local resurrection, but the cloud copy remains visible on other devices. There is no cloud delete policy in v0.2.
+On the first sign-in with older unassociated local history, Shalinx asks whether to assign and upload it to that account. Declining keeps it local and hidden while signed in; **Account → Upload local history** allows a later choice when local history is available. Signed-out history and each account's history are separate local views. Deleting a signed-in row hides it on that device and prevents local resurrection, but the cloud copy remains visible on other devices. There is no cloud delete policy in v0.2.
 
-The app stores access and refresh tokens only through the Linux OS Secret Service credential store when it is available. Otherwise it keeps the session in memory and asks for sign-in again after restart. It never stores passwords, Supabase tokens, AudD tokens, or audio recordings in SQLite.
+The app stores Supabase access and refresh tokens in Linux Secret Service when available. Otherwise it uses a private `0600` file in `~/.local/state/shalinx` (or `XDG_STATE_HOME/shalinx`) inside a `0700` directory. This fallback protects against other local users but is not encrypted against someone with access to your Linux account. It never stores passwords, provider tokens, AudD tokens or audio recordings in SQLite.
 
 ### Cloud schema for a future iOS client
 

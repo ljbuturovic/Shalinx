@@ -4,15 +4,19 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+from pathlib import Path
+import stat
 import time
 from urllib.parse import urlparse
 
+import httpx
 import keyring
 from keyring.backends.SecretService import Keyring as SecretServiceKeyring
 from postgrest.exceptions import APIError
 from supabase import ClientOptions, create_client
 
 from .database import HistoryStore
+from .oauth import OAuthCallback
 from .public_config import SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL
 
 
@@ -51,7 +55,7 @@ class SyncReport:
 
 
 class CredentialVault:
-    """Store Supabase session tokens only when an OS keyring is usable."""
+    """Store Supabase tokens in Secret Service or a private local file."""
 
     def __init__(self, project_url: str):
         self.account_key = hashlib.sha256(project_url.encode("utf-8")).hexdigest()
@@ -60,29 +64,73 @@ class CredentialVault:
             self.available = isinstance(backend, SecretServiceKeyring) and backend.priority >= 1
         except Exception:
             self.available = False
+        base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+        resolved = base.expanduser().resolve()
+        if ("dropbox" in (part.lower() for part in resolved.parts)
+                or any((part / ".git").exists() for part in (resolved, *resolved.parents))):
+            base = Path.home() / ".local/state"
+        self.path = base / "shalinx" / f"session-{self.account_key}.json"
+
+    def _private_directory(self):
+        directory = self.path.parent
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError("Unsafe credential directory.")
+        if "dropbox" in (part.lower() for part in directory.resolve().parts):
+            raise RuntimeError("Credential directory cannot be in Dropbox.")
+        directory.chmod(0o700)
+
+    def _file_load(self):
+        if self.path.is_symlink():
+            return None
+        try:
+            if "dropbox" in (part.lower() for part in self.path.parent.resolve().parts):
+                return None
+            if stat.S_IMODE(self.path.parent.stat().st_mode) != 0o700:
+                return None
+            if stat.S_IMODE(self.path.stat().st_mode) != 0o600:
+                return None
+            return json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def _file_save(self, value: str) -> bool:
+        try:
+            self._private_directory()
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as file:
+                file.write(value)
+            self.path.chmod(0o600)
+            return True
+        except OSError:
+            return False
 
     def load(self) -> dict | None:
-        if not self.available:
-            return None
-        try:
-            value = keyring.get_password("shalinx", self.account_key)
-            return json.loads(value) if value else None
-        except Exception:
-            return None
+        if self.available:
+            try:
+                value = keyring.get_password("shalinx", self.account_key)
+                if value:
+                    return json.loads(value)
+            except Exception:
+                pass
+        return self._file_load()
 
     def save(self, session) -> bool:
-        if not self.available or not session:
+        if not session:
             return False
+        value = json.dumps({"access_token": session.access_token,
+                            "refresh_token": session.refresh_token})
+        if not self.available:
+            return self._file_save(value)
         try:
-            keyring.set_password("shalinx", self.account_key, json.dumps({
-                "access_token": session.access_token,
-                "refresh_token": session.refresh_token,
-            }))
+            keyring.set_password("shalinx", self.account_key, value)
             return True
         except Exception:
-            return False
+            return self._file_save(value)
 
     def clear(self) -> None:
+        if self.path.exists():
+            self.path.unlink()
         if self.available:
             try:
                 keyring.delete_password("shalinx", self.account_key)
@@ -104,7 +152,7 @@ class SupabaseGateway:
     def _new_client(self):
         return create_client(
             self.config.url, self.config.publishable_key,
-            options=ClientOptions(postgrest_client_timeout=15),
+            options=ClientOptions(postgrest_client_timeout=15, flow_type="pkce"),
         )
 
     def _set_account(self, user) -> Account:
@@ -128,6 +176,54 @@ class SupabaseGateway:
         self.client = self._new_client()
         response = self.client.auth.sign_in_with_password({"email": email, "password": password})
         return self._set_account(response.user)
+
+    def provider_status(self) -> dict[str, bool]:
+        response = httpx.get(f"{self.config.url}/auth/v1/settings",
+                             headers={"apikey": self.config.publishable_key}, timeout=8)
+        response.raise_for_status()
+        external = response.json().get("external", {})
+        return {name: external.get(name) is True for name in ("google", "apple")}
+
+    def linked_providers(self) -> set[str] | None:
+        if not self.user_id:
+            raise ValueError("No signed-in account.")
+        response = self.client.auth.get_user()
+        user = response.user if response else None
+        if user is None or str(user.id) != self.user_id:
+            raise ValueError("Session account changed.")
+        if user.identities is None:
+            return None
+        return {identity.provider for identity in user.identities if identity.provider}
+
+    def oauth(self, provider: str, callback: OAuthCallback, link: bool = False,
+              browser_open=None) -> Account:
+        if provider not in ("google", "apple"):
+            raise ValueError("Unsupported sign-in provider.")
+        if link and not self.user_id:
+            raise ValueError("Sign in before linking an account.")
+        if not self.provider_status().get(provider):
+            raise ValueError(f"{provider.title()} sign-in is not configured yet.")
+        candidate = self._new_client()
+        original_id = self.user_id
+        if link:
+            session = self.client.auth.get_session()
+            if session is None:
+                raise ValueError("Current session unavailable.")
+            candidate.auth.set_session(session.access_token, session.refresh_token)
+        credentials = {"provider": provider, "options": {"redirect_to": callback.redirect_to}}
+        response = (candidate.auth.link_identity(credentials) if link
+                    else candidate.auth.sign_in_with_oauth(credentials))
+        code = callback.wait(response.url, browser_open) if browser_open else callback.wait(response.url)
+        exchanged = candidate.auth.exchange_code_for_session(
+            {"auth_code": code, "redirect_to": callback.redirect_to})
+        user = exchanged.user if exchanged else None
+        verified = candidate.auth.get_user()
+        if not user or not verified or not verified.user or str(user.id) != str(verified.user.id):
+            raise ValueError("Supabase did not verify the signed-in account.")
+        if link and str(user.id) != original_id:
+            raise ValueError("Linking returned a different account. Original session preserved.")
+        self.client = candidate
+        return self._set_account(user)
 
     def sign_out(self) -> None:
         self.vault.clear()

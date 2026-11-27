@@ -4,6 +4,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from .cloud import CloudConfig, SupabaseGateway, SyncEngine
 from .database import HistoryStore
+from .oauth import OAuthCallback, OAuthCancelled
 
 
 class CloudWorker(QObject):
@@ -11,12 +12,17 @@ class CloudWorker(QObject):
     signed_out = Signal(str)
     sync_finished = Signal(str, object, str)
     recognition_ready = Signal(str, str, str)
+    providers_ready = Signal(object)
+    oauth_finished = Signal(object, str, bool)
+    identities_ready = Signal(str, object)
 
     def __init__(self, config: CloudConfig, store: HistoryStore):
         super().__init__()
         self.config = config
         self.store = store
         self.gateway: SupabaseGateway | None = None
+        self.pending_oauth: OAuthCallback | None = None
+        self._cancel_next_oauth = False
 
     def _gateway(self) -> SupabaseGateway:
         if self.gateway is None:
@@ -25,6 +31,10 @@ class CloudWorker(QObject):
 
     @Slot()
     def restore(self) -> None:
+        try:
+            self.providers_ready.emit(self._gateway().provider_status())
+        except Exception:
+            self.providers_ready.emit({})
         try:
             if self.store.is_session_restore_blocked(self.config.url):
                 self.auth_changed.emit(None, "")
@@ -45,6 +55,50 @@ class CloudWorker(QObject):
             self.auth_changed.emit(account, "")
         except Exception:
             self.auth_changed.emit(None, "Sign-in failed. Check your email, password, and connection.")
+
+    @Slot(str, bool)
+    def oauth(self, provider: str, link: bool) -> None:
+        if self.pending_oauth is not None:
+            self.oauth_finished.emit(None, "A browser sign-in is already in progress.", link)
+            return
+        callback = None
+        try:
+            callback = OAuthCallback()
+            self.pending_oauth = callback
+            if self._cancel_next_oauth:
+                callback.cancel()
+                raise OAuthCancelled()
+            account = self._gateway().oauth(provider, callback, link)
+            self.store.allow_session_restore(self.config.url)
+            self.oauth_finished.emit(account, "", link)
+        except OAuthCancelled:
+            self.oauth_finished.emit(None, "Sign-in canceled.", link)
+        except TimeoutError:
+            self.oauth_finished.emit(None, "Sign-in timed out. Try again.", link)
+        except ValueError as exc:
+            self.oauth_finished.emit(None, str(exc), link)
+        except Exception:
+            self.oauth_finished.emit(None, "Browser sign-in failed. Check provider setup and connection.", link)
+        finally:
+            if callback:
+                callback.close()
+            self.pending_oauth = None
+            self._cancel_next_oauth = False
+
+    def cancel_oauth(self) -> None:
+        if self.pending_oauth:
+            self.pending_oauth.cancel()
+        else:
+            self._cancel_next_oauth = True
+
+    @Slot()
+    def load_identities(self) -> None:
+        try:
+            gateway = self._gateway()
+            providers = gateway.linked_providers()
+            self.identities_ready.emit(gateway.user_id or "", providers)
+        except Exception:
+            self.identities_ready.emit("", None)
 
     @Slot()
     def sign_out(self) -> None:

@@ -7,12 +7,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from shalinx.database import HistoryStore
-from shalinx.cloud import Account
+from shalinx.cloud import Account, CloudConfig
 from shalinx.gui import MainWindow
 from shalinx.provider import Song
 
@@ -83,6 +83,39 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(window.history.rowCount(), 1)
             window.close()
 
+    def test_sorting_keeps_delete_action_on_its_song(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            store.add(Song("Alpha", "Artist", None, None, None, {}))
+            store.add(Song("Zulu", "Artist", None, None, None, {}))
+            window = MainWindow(store, FakeProvider())
+            window.history.sortItems(1, Qt.SortOrder.DescendingOrder)
+            self.assertEqual(window.history.item(0, 1).text(), "Zulu")
+            with patch("shalinx.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
+                window.history.cellWidget(0, 5).click()
+            self.assertEqual([row["title"] for row in store.recent()], ["Alpha"])
+            window.close()
+
+    def test_release_date_sorts_as_date_and_survives_refresh(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            for title, released in (("February", "2020-2-1"),
+                                    ("October", "2020-10-01"),
+                                    ("Year", "2019"),
+                                    ("Unknown", None)):
+                store.add(Song(title, "Artist", None, released, None, {}))
+            window = MainWindow(store, FakeProvider())
+            window.history.sortItems(4, Qt.SortOrder.AscendingOrder)
+            self.assertEqual([window.history.item(row, 1).text()
+                              for row in range(window.history.rowCount())],
+                             ["Unknown", "Year", "February", "October"])
+            window.history.sortItems(4, Qt.SortOrder.DescendingOrder)
+            window.load_history()
+            self.assertEqual([window.history.item(row, 1).text()
+                              for row in range(window.history.rowCount())],
+                             ["October", "February", "Year", "Unknown"])
+            window.close()
+
     def test_history_requests_and_displays_audd_cover(self):
         with tempfile.TemporaryDirectory() as folder:
             store = HistoryStore(Path(folder) / "history.sqlite3")
@@ -133,9 +166,71 @@ class GuiTests(unittest.TestCase):
                 window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"))
             self.assertEqual(window.windowTitle(), f"Shalinx {version('shalinx')}")
             self.assertEqual(window.version_label.text(), f"v{version('shalinx')}")
-            window.identify()
-            self.assertIn("Sign in", window.status_label.text())
+            window.cloud_config = CloudConfig("https://example.supabase.co", "public-key")
+            with patch.object(window, "show_sign_in_options") as show_options:
+                window.identify()
+            show_options.assert_called_once_with()
             self.assertIsNone(window.thread)
+            window.close()
+
+    def test_account_entry_changes_with_authentication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"), FakeProvider())
+            self.assertEqual(window.account_button.text(), "Account")
+            self.assertFalse(window.account_button.isEnabled())
+            self.assertTrue(window.sign_out_button.isHidden())
+            self.assertFalse(window.sign_in_button.isHidden())
+            window.cloud_config = CloudConfig("https://example.supabase.co", "public-key")
+            window.on_providers_ready({"google": True, "apple": False})
+            menu = window.sign_in_menu()
+            self.assertEqual([action.text() for action in menu.actions() if action.text()],
+                             ["Apple sign-in unavailable", "Sign in with Google", "Email / password"])
+            self.assertFalse(menu.actions()[0].isEnabled())
+            window.on_auth_changed(Account("account-a", "a@example.com", False), "")
+            self.assertEqual(window.account_button.text(), "Account")
+            self.assertTrue(window.sign_in_button.isHidden())
+            self.assertFalse(window.sign_out_button.isHidden())
+            self.assertEqual([action.text() for action in window.account_menu().actions()],
+                             ["Signed in as a@example.com", "", "Linked identities", "Refresh history"])
+            window.show_account_settings()
+            self.assertFalse(window.link_buttons["google"].isEnabled())
+            window.on_identities_ready("account-a", {"email"})
+            self.assertTrue(window.link_buttons["google"].isEnabled())
+            self.assertFalse(window.link_buttons["apple"].isVisible())
+            window.account_settings_dialog.close()
+            window.close()
+
+    def test_account_settings_keep_migration_explicit_and_history_isolated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            store.add(Song("Local", "Artist", None, None, None, {}))
+            store.add(Song("Only A", "Artist", None, None, None, {}), "account-a")
+            store.add(Song("Only B", "Artist", None, None, None, {}), "account-b")
+            window = MainWindow(store, FakeProvider())
+            with patch("shalinx.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+                window.on_auth_changed(Account("account-a", "a@example.com", False), "")
+            window.show_account_settings()
+            self.assertTrue(window.settings_import_button.isEnabled())
+            account_actions = [action.text() for action in window.account_menu().actions()]
+            self.assertIn("Upload local history", account_actions)
+            self.assertNotIn("Delete account", account_actions)
+            self.assertEqual([window.history.item(0, 1).text()], ["Only A"])
+            window.account_settings_dialog.close()
+            with patch("shalinx.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+                window.on_auth_changed(Account("account-b", "b@example.com", False), "")
+            self.assertEqual([window.history.item(0, 1).text()], ["Only B"])
+            self.assertEqual(store.unowned_count(), 1)
+            window.close()
+
+    def test_allowance_lives_in_status_bar_and_is_cleared_on_sign_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"), FakeProvider())
+            window.on_auth_changed(Account("account-a", "a@example.com", False), "")
+            window.recognition_user_id = "account-a"
+            window.on_completed(None, "", 29)
+            self.assertEqual(window.allowance_label.text(), "Monthly left: 29")
+            window.sign_out()
+            self.assertEqual(window.allowance_label.text(), "")
             window.close()
 
 

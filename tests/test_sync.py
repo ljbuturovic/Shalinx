@@ -215,12 +215,17 @@ class AuthenticationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "account changed"):
             gateway.recognition_access_token()
 
-    def test_unavailable_keyring_does_not_persist_tokens(self):
-        with patch("shalinx.cloud.keyring.get_keyring", return_value=SimpleNamespace(priority=0)):
-            vault = CredentialVault("https://example.supabase.co")
-        self.assertFalse(vault.available)
-        self.assertIsNone(vault.load())
-        self.assertFalse(vault.save(SimpleNamespace(access_token="secret", refresh_token="secret")))
+    def test_unavailable_keyring_uses_private_local_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+                with patch("shalinx.cloud.keyring.get_keyring", return_value=SimpleNamespace(priority=0)):
+                    vault = CredentialVault("https://example.supabase.co")
+                self.assertFalse(vault.available)
+                self.assertIsNone(vault.load())
+                self.assertTrue(vault.save(SimpleNamespace(access_token="secret", refresh_token="secret")))
+                self.assertEqual(vault.load()["access_token"], "secret")
+                self.assertEqual(vault.path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(vault.path.parent.stat().st_mode & 0o777, 0o700)
 
     def test_sign_out_targets_only_current_session(self):
         calls = []
