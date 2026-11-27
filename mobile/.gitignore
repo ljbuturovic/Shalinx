@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+dist/
+ios/
+android/
+.env
+.env.*
+*.p8
+*.mobileprovision
+*.p12
+*.pem
+*.key
+eas-build-*.log

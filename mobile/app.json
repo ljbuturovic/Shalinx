@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Shalinx",
+    "slug": "shalinx",
+    "icon": "./assets/icon.png",
+    "version": "0.5.0",
+    "scheme": "shalinx",
+    "orientation": "portrait",
+    "platforms": [
+      "ios"
+    ],
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.buturovic.shalinx",
+      "buildNumber": "2",
+      "supportsTablet": false,
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Shalinx records ten seconds from the microphone when you tap Identify song to recognize nearby music.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      "expo-apple-authentication",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Shalinx records ten seconds from the microphone when you tap Identify song to recognize nearby music."
+        }
+      ],
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-status-bar"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "6a9a88f8-834a-4c03-b67a-0051f5e6239a"
+      }
+    },
+    "owner": "ljubomir"
+  }
+}

@@ -69,9 +69,13 @@ class HistoryStore:
                     event_uuid TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     deleted_at TEXT NOT NULL,
+                    remote_deleted_at TEXT,
                     PRIMARY KEY (event_uuid, user_id)
                 )
             """)
+            tombstone_columns = {row["name"] for row in connection.execute("PRAGMA table_info(local_tombstones)")}
+            if "remote_deleted_at" not in tombstone_columns:
+                connection.execute("ALTER TABLE local_tombstones ADD COLUMN remote_deleted_at TEXT")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS history_claim_prompts (
                     user_id TEXT PRIMARY KEY,
@@ -177,6 +181,53 @@ class HistoryStore:
                 "UPDATE recognitions SET uploaded_at = ? WHERE user_id = ? AND event_uuid = ?",
                 (utc_timestamp(), user_id, event_uuid),
             )
+
+    def pending_deletions(self, user_id: str) -> list[str]:
+        with closing(self._connect()) as connection:
+            return [row["event_uuid"] for row in connection.execute(
+                "SELECT event_uuid FROM local_tombstones "
+                "WHERE user_id = ? AND remote_deleted_at IS NULL ORDER BY deleted_at, event_uuid",
+                (user_id,),
+            )]
+
+    def mark_deletion_synced(self, user_id: str, event_uuid: str) -> None:
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                "UPDATE local_tombstones SET remote_deleted_at = ? "
+                "WHERE user_id = ? AND event_uuid = ?",
+                (utc_timestamp(), user_id, event_uuid),
+            )
+
+    def uploaded_ids(self, user_id: str) -> set[str]:
+        with closing(self._connect()) as connection:
+            return {row["event_uuid"] for row in connection.execute(
+                "SELECT event_uuid FROM recognitions "
+                "WHERE user_id = ? AND uploaded_at IS NOT NULL", (user_id,),
+            )}
+
+    def prune_remote_deleted(self, user_id: str, deleted_ids: set[str]) -> int:
+        """Remove uploaded local rows confirmed absent from the cloud."""
+        removed = 0
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                "SELECT id, event_uuid FROM recognitions "
+                "WHERE user_id = ? AND uploaded_at IS NOT NULL", (user_id,),
+            ).fetchall()
+            for row in rows:
+                if row["event_uuid"] not in deleted_ids:
+                    continue
+                now = utc_timestamp()
+                connection.execute("""
+                    INSERT OR IGNORE INTO local_tombstones
+                        (event_uuid, user_id, deleted_at, remote_deleted_at)
+                    VALUES (?, ?, ?, ?)
+                """, (row["event_uuid"], user_id, now, now))
+                connection.execute(
+                    "DELETE FROM recognitions WHERE id = ? AND user_id = ?",
+                    (row["id"], user_id),
+                )
+                removed += 1
+        return removed
 
     def merge_remote(self, user_id: str, records: list[dict]) -> int:
         inserted = 0

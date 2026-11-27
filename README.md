@@ -26,9 +26,9 @@ pipx install --force .
 
 If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Use **Sign in** to choose Apple, Google, or email/password; no AudD token is needed on your computer.
 
-This source checkout is v0.4.0 and may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
+This source checkout is v0.5.0 and may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
 
-Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation.
+Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation. The Linux window uses the Shalinx iPhone icon beside its title and shows the latest result only after a recognition.
 
 History rows show cover thumbnails from AudD's song links when available, including for previously saved matches. Artwork loads in the background and is cached under `${XDG_CACHE_HOME:-~/.cache}/shalinx/artwork`.
 
@@ -44,7 +44,7 @@ The administrator must first run the [v0.3 SQL migration](supabase/migrations/20
 
 ## Optional Supabase sync
 
-1. Use the existing Supabase project. For browser sign-in, follow [the administrator OAuth setup guide](docs/oauth-setup.md). Google and Apple are currently disabled in the hosted project and need administrator configuration and live testing before they are available.
+1. Use the existing Supabase project. For browser sign-in, follow [the administrator OAuth setup guide](docs/oauth-setup.md). Google and Apple sign-in are configured and have been tested with existing accounts on iPhone; a different Supabase project needs its own provider configuration.
 2. Run [`supabase/migrations/20261126_recognitions.sql`](supabase/migrations/20261126_recognitions.sql) once in the project's SQL Editor. This creates `public.recognitions`, enables RLS, revokes anonymous table access, and grants authenticated clients only `SELECT` and `INSERT`. Do not run the migration with the desktop app.
 3. The bundled public project values work for the Shalinx project. For a different project, override them before starting Shalinx:
 
@@ -56,15 +56,21 @@ The administrator must first run the [v0.3 SQL migration](supabase/migrations/20
 
 Click **Sign in** to find Apple, Google, or the secondary **Email / password** option. Clicking **Identify song** while signed out opens the same sign-in choices. Provider sign-in opens your default browser and returns to Shalinx; first-time users use the same flow as returning users. Unavailable providers are labeled in the menu until configured by the administrator. New-user provider onboarding has not yet been verified in the hosted project. Existing email/password accounts remain supported. While signed in, **Account → Linked identities** shows sign-in methods using Supabase identity data and offers linking where available. The separate **Sign out** button hides that account's local history. **Account → Refresh history** syncs immediately; the app also syncs after recognition and every 60 seconds while signed in. Network errors leave local recognitions and pending uploads intact for retry.
 
-On the first sign-in with older unassociated local history, Shalinx asks whether to assign and upload it to that account. Declining keeps it local and hidden while signed in; **Account → Upload local history** allows a later choice when local history is available. Signed-out history and each account's history are separate local views. Deleting a signed-in row hides it on that device and prevents local resurrection, but the cloud copy remains visible on other devices. There is no cloud delete policy in v0.2.
+On the first sign-in with older unassociated local history, Shalinx asks whether to assign and upload it to that account. Declining keeps it local and hidden while signed in; **Account → Upload local history** allows a later choice when local history is available. Signed-out history and each account's history are separate local views. After the [recognition deletion migration](supabase/migrations/20261127_recognition_delete.sql) is applied, deleting a signed-in row removes its cloud copy on the next sync, including rows previously hidden on Linux. Deletions made while offline retry later. Signed-out rows remain local-only.
 
 The app stores Supabase access and refresh tokens in Linux Secret Service when available. Otherwise it uses a private `0600` file in `~/.local/state/shalinx` (or `XDG_STATE_HOME/shalinx`) inside a `0700` directory. This fallback protects against other local users but is not encrypted against someone with access to your Linux account. It never stores passwords, provider tokens, AudD tokens or audio recordings in SQLite.
 
-### Cloud schema for a future iOS client
+### Cloud schema shared with iPhone
 
-`public.recognitions` is an append-only event table: `id` is a stable UUID per recognition, `user_id` is the Supabase Auth owner UUID, and `recognized_at` is a UTC `timestamptz`. Title, artist, album, release date, song link, and recognition metadata (`metadata` JSONB) travel with the event. Older direct recognitions may contain the full AudD response; hosted v0.3 recognitions contain sanitized result fields. Repeated recognitions of the same song have different IDs. iOS clients should use the publishable key with the signed-in user's JWT; RLS allows only that user's reads and inserts. Audio, artwork files, and the AudD token are not synchronized.
+`public.recognitions` is an event table: `id` is a stable UUID per recognition, `user_id` is the Supabase Auth owner UUID, and `recognized_at` is a UTC `timestamptz`. Title, artist, album, release date, song link, and recognition metadata (`metadata` JSONB) travel with the event. Older direct recognitions may contain the full AudD response; hosted v0.3 recognitions contain sanitized result fields. Repeated recognitions of the same song have different IDs. The iPhone client uses the publishable key with the signed-in user's JWT; RLS allows only that user's reads, inserts, and, after the deletion migration, deletes. Audio, artwork files, and the AudD token are not synchronized.
 
-See the [two-machine integration test](docs/sync-integration-test.md) for account and RLS checks. Local SQLite history is not encrypted; account separation in the desktop app does not prevent someone with access to your Linux user files from opening the database directly. A deleted signed-in row remains in the cloud and on other devices in v0.2. Each refresh scans all cloud history pages, which may become slow for very large accounts. Supabase access tokens may remain valid until their normal expiry after sign-out; the refresh token is revoked for this device when Supabase is reachable.
+## iPhone development build (v0.5)
+
+The [iPhone app](mobile/README.md) lives in `mobile/` and uses the same Supabase account, recognition endpoint and history as Linux. Apple and Google sign-in, live song recognition, two-way history sync, and deletion across devices have worked on a physical iPhone. Recognition records ten seconds from the iPhone microphone. Music played through the same iPhone speaker can continue during recording; headphones and Bluetooth output are not captured by that microphone. History shows cover art when the song link supplies it and a music-note placeholder otherwise.
+
+The current build is an internal EAS development client, not an App Store release. Install it using the [iPhone setup and build instructions](mobile/README.md), then run the Expo development server on your computer. The **Test microphone WAV (no upload)** button is an optional development diagnostic; successful live recognitions have already validated the complete path.
+
+See the [two-machine integration test](docs/sync-integration-test.md) for account and RLS checks. Local SQLite history is not encrypted; account separation in the desktop app does not prevent someone with access to your Linux user files from opening the database directly. Each refresh scans all cloud history pages, which may become slow for very large accounts. Supabase access tokens may remain valid until their normal expiry after sign-out; the refresh token is revoked for this device when Supabase is reachable.
 
 ## Development and offline tests
 

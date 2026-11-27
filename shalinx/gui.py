@@ -115,6 +115,8 @@ class MainWindow(QMainWindow):
             config_error = str(exc)
         installed_version = version("shalinx")
         self.setWindowTitle(f"Shalinx {installed_version}")
+        brand_icon = QPixmap(str(Path(__file__).parent / "assets" / "icon.png"))
+        self.setWindowIcon(QIcon(brand_icon))
         self.resize(820, 620)
 
         central = QWidget()
@@ -126,6 +128,12 @@ class MainWindow(QMainWindow):
         heading = QLabel("Shalinx")
         heading.setObjectName("heading")
         heading_row = QHBoxLayout()
+        self.brand_icon_label = QLabel()
+        self.brand_icon_label.setPixmap(brand_icon.scaled(
+            38, 38, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        heading_row.addWidget(self.brand_icon_label)
         heading_row.addWidget(heading)
         self.version_label = QLabel(f"v{installed_version}")
         self.version_label.setObjectName("version")
@@ -166,13 +174,15 @@ class MainWindow(QMainWindow):
         self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
 
-        self.result_label = QLabel("No song identified yet")
+        self.result_label = QLabel("")
         self.result_label.setObjectName("result")
         self.result_label.setWordWrap(True)
         self.result_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result_label.hide()
         layout.addWidget(self.result_label)
         self.open_button = QPushButton("Open song link")
         self.open_button.setEnabled(False)
+        self.open_button.hide()
         self.open_button.clicked.connect(self.open_link)
         layout.addWidget(self.open_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -278,8 +288,7 @@ class MainWindow(QMainWindow):
     def delete_history_entry(self, record_id: int, title: str, artist: str) -> None:
         answer = QMessageBox.question(
             self, "Delete recognition",
-            (f"Remove “{title}” by {artist} from this device? It will remain in cloud history "
-             "and on other devices." if self.active_user_id else
+            (f"Delete “{title}” by {artist} from all devices when history syncs?" if self.active_user_id else
              f"Delete “{title}” by {artist} from history?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -292,10 +301,10 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "Shalinx", f"Could not delete the history entry: {exc}")
             return
-        self.status_label.setText(
-            f"Removed “{title}” from this device; it remains in cloud history."
-            if self.active_user_id else f"Removed “{title}” from history."
-        )
+        self.status_label.setText(f"Deleted “{title}” from history." if not self.active_user_id
+                                  else f"Deleted “{title}” locally; syncing to other devices…")
+        if self.active_user_id:
+            self.request_sync()
 
     @Slot()
     def identify(self) -> None:
@@ -692,12 +701,15 @@ class MainWindow(QMainWindow):
         self.sync_in_progress = False
         if error:
             pending = self.store.pending_count(self.active_user_id)
-            self.cloud_status_label.setText(f"{error} Pending uploads: {pending}.")
+            pending_deletions = len(self.store.pending_deletions(self.active_user_id))
+            self.cloud_status_label.setText(
+                f"{error} Pending uploads: {pending}; deletions: {pending_deletions}."
+            )
             return
         self.load_history()
         self.cloud_status_label.setText(
-            f"Synced. Uploaded {report.uploaded}, downloaded {report.downloaded}; "
-            f"pending {report.pending}."
+            f"Synced. Uploaded {report.uploaded}, downloaded {report.downloaded}, "
+            f"deleted {report.deleted}; pending {report.pending + report.pending_deletions}."
         )
 
     @Slot()
@@ -713,13 +725,17 @@ class MainWindow(QMainWindow):
             f"Album: {song.album or 'Unknown'}\n"
             f"Release date: {song.release_date or 'Unknown'}"
         )
+        self.result_label.show()
         self.current_link = song.song_link
         self.open_button.setEnabled(self._valid_link(self.current_link))
+        self.open_button.setVisible(self.open_button.isEnabled())
 
     def clear_result(self) -> None:
-        self.result_label.setText("No song identified yet")
+        self.result_label.clear()
+        self.result_label.hide()
         self.current_link = None
         self.open_button.setEnabled(False)
+        self.open_button.hide()
 
     @Slot()
     def select_history_song(self) -> None:
@@ -729,6 +745,7 @@ class MainWindow(QMainWindow):
         item = self.history.item(row, 0)
         self.current_link = item.data(Qt.ItemDataRole.UserRole) if item else None
         self.open_button.setEnabled(self._valid_link(self.current_link))
+        self.open_button.setVisible(self.open_button.isEnabled())
 
     @staticmethod
     def _valid_link(link: str | None) -> bool:

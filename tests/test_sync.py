@@ -36,6 +36,7 @@ class FakeGateway:
         self.user_id = user_id
         self.remote = {}
         self.fail_next_insert = False
+        self.fail_next_delete = False
         self.fetch_offsets = []
         self.server_cap = None
 
@@ -48,6 +49,15 @@ class FakeGateway:
             raise ValueError("owner mismatch")
         self.remote.setdefault(event["id"], event)
 
+    def delete_event(self, user_id, event_uuid):
+        if user_id != self.user_id:
+            raise ValueError("owner mismatch")
+        if self.fail_next_delete:
+            self.fail_next_delete = False
+            raise ConnectionError("offline")
+        if self.remote.get(event_uuid, {}).get("user_id") == user_id:
+            del self.remote[event_uuid]
+
     def fetch_page(self, user_id, offset, limit):
         self.fetch_offsets.append(offset)
         rows = sorted(
@@ -56,11 +66,27 @@ class FakeGateway:
         )
         return rows[offset:offset + min(limit, self.server_cap or limit)]
 
+    def event_exists(self, user_id, event_uuid):
+        return self.remote.get(event_uuid, {}).get("user_id") == user_id
+
     def persist_refreshed_session(self):
         pass
 
 
 class MigrationTests(unittest.TestCase):
+    def test_existing_local_deletion_becomes_pending_cloud_deletion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.sqlite3"
+            store = HistoryStore(path)
+            event_uuid = store.add(song(), ACCOUNT_A)
+            store.delete(store.recent(ACCOUNT_A)[0]["id"], ACCOUNT_A)
+            connection = sqlite3.connect(path)
+            connection.execute("ALTER TABLE local_tombstones DROP COLUMN remote_deleted_at")
+            connection.commit()
+            connection.close()
+            reopened = HistoryStore(path)
+            self.assertEqual(reopened.pending_deletions(ACCOUNT_A), [event_uuid])
+
     def test_v1_rows_keep_content_and_gain_stable_uuid(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.sqlite3"
@@ -168,6 +194,55 @@ class SyncTests(unittest.TestCase):
             store.delete(first["id"], ACCOUNT_A)
             self.assertEqual(SyncEngine(store, gateway, page_size=2).sync(ACCOUNT_A).downloaded, 0)
             self.assertEqual(len(store.recent(ACCOUNT_A)), 4)
+            self.assertNotIn(first["event_uuid"], gateway.remote)
+
+    def test_existing_local_deletion_retries_and_removes_cloud_event(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            gateway = FakeGateway(ACCOUNT_A)
+            event = remote_event(ACCOUNT_A, "Deleted on Linux")
+            gateway.remote[event["id"]] = event
+            SyncEngine(store, gateway).sync(ACCOUNT_A)
+            store.delete(store.recent(ACCOUNT_A)[0]["id"], ACCOUNT_A)
+            gateway.fail_next_delete = True
+            with self.assertRaises(ConnectionError):
+                SyncEngine(store, gateway).sync(ACCOUNT_A)
+            self.assertEqual(store.pending_deletions(ACCOUNT_A), [event["id"]])
+            self.assertIn(event["id"], gateway.remote)
+            report = SyncEngine(HistoryStore(store.path), gateway).sync(ACCOUNT_A)
+            self.assertEqual(report.deleted, 1)
+            self.assertEqual(report.pending_deletions, 0)
+            self.assertNotIn(event["id"], gateway.remote)
+
+    def test_remote_deletion_removes_uploaded_linux_copy_but_keeps_pending_and_other_account(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            gateway = FakeGateway(ACCOUNT_A)
+            event = remote_event(ACCOUNT_A, "Deleted on iPhone")
+            gateway.remote[event["id"]] = event
+            SyncEngine(store, gateway).sync(ACCOUNT_A)
+            pending = store.add(song("Still pending"), ACCOUNT_A)
+            other = store.add(song("Other account"), ACCOUNT_B)
+            del gateway.remote[event["id"]]
+            gateway.fail_next_insert = True
+            with self.assertRaises(ConnectionError):
+                SyncEngine(store, gateway).sync(ACCOUNT_A)
+            self.assertEqual(len(store.recent(ACCOUNT_A)), 2)
+            SyncEngine(store, gateway).sync(ACCOUNT_A)
+            self.assertEqual([row["event_uuid"] for row in store.recent(ACCOUNT_A)], [pending])
+            self.assertEqual(store.recent(ACCOUNT_B)[0]["event_uuid"], other)
+
+    def test_incomplete_page_does_not_delete_a_still_present_cloud_row(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            gateway = FakeGateway(ACCOUNT_A)
+            event = remote_event(ACCOUNT_A)
+            gateway.remote[event["id"]] = event
+            SyncEngine(store, gateway).sync(ACCOUNT_A)
+            with patch.object(gateway, "fetch_page", return_value=[]):
+                report = SyncEngine(store, gateway).sync(ACCOUNT_A)
+            self.assertEqual(report.deleted, 0)
+            self.assertEqual(store.recent(ACCOUNT_A)[0]["event_uuid"], event["id"])
 
     def test_server_row_cap_does_not_truncate_pagination(self):
         with tempfile.TemporaryDirectory() as folder:

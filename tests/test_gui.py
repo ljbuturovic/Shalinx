@@ -58,6 +58,7 @@ class GuiTests(unittest.TestCase):
             self.assertIsNone(window.thread)
             self.assertEqual(window.history.rowCount(), 1)
             self.assertIn("夜に駆ける", window.result_label.text())
+            self.assertFalse(window.result_label.isHidden())
             self.assertTrue(window.open_button.isEnabled())
             self.assertEqual(len(captured), 1)
             self.assertFalse(captured[0].exists())
@@ -139,6 +140,9 @@ class GuiTests(unittest.TestCase):
             store.add(Song("Account B", "Artist", None, None, None, {}), "account-b")
             window = MainWindow(store, FakeProvider())
             self.assertEqual(window.history.item(0, 1).text(), "Local")
+            self.assertTrue(window.result_label.isHidden())
+            self.assertFalse(window.windowIcon().isNull())
+            self.assertFalse(window.brand_icon_label.pixmap().isNull())
             with patch("shalinx.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
                 window.on_auth_changed(Account("account-a", "a@example.com", False), "")
             self.assertEqual(window.history.rowCount(), 1)
@@ -146,7 +150,8 @@ class GuiTests(unittest.TestCase):
             window.show_song(Song("Account A", "Artist", None, None, "https://example.com", {}))
             window.sign_out()
             self.assertEqual(window.history.item(0, 1).text(), "Local")
-            self.assertEqual(window.result_label.text(), "No song identified yet")
+            self.assertEqual(window.result_label.text(), "")
+            self.assertTrue(window.result_label.isHidden())
             self.assertFalse(window.open_button.isEnabled())
             window.close()
 
@@ -157,7 +162,8 @@ class GuiTests(unittest.TestCase):
             window.recognition_user_id = "account-a"
             window.on_completed(Song("Private", "Artist", None, None, None, {}), "")
             self.assertEqual([row["title"] for row in store.recent("account-a")], ["Private"])
-            self.assertEqual(window.result_label.text(), "No song identified yet")
+            self.assertEqual(window.result_label.text(), "")
+            self.assertTrue(window.result_label.isHidden())
             window.close()
 
     def test_hosted_recognition_requires_sign_in_without_a_client_audd_token(self):

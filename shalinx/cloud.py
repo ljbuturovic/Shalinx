@@ -1,4 +1,4 @@
-"""Supabase authentication and append-only history synchronization."""
+"""Supabase authentication and history synchronization."""
 
 from dataclasses import dataclass
 import hashlib
@@ -52,6 +52,8 @@ class SyncReport:
     uploaded: int
     downloaded: int
     pending: int
+    deleted: int = 0
+    pending_deletions: int = 0
 
 
 class CredentialVault:
@@ -272,6 +274,17 @@ class SupabaseGateway:
             if not existing:
                 raise
 
+    def delete_event(self, user_id: str, event_uuid: str) -> None:
+        if not self.user_id or user_id != self.user_id:
+            raise ValueError("Cannot delete history for another account.")
+        removed = (self.client.table("recognitions").delete()
+                   .eq("id", event_uuid).eq("user_id", user_id).select("id").execute().data)
+        if not removed:
+            existing = (self.client.table("recognitions").select("id")
+                        .eq("id", event_uuid).eq("user_id", user_id).limit(1).execute().data)
+            if existing:
+                raise PermissionError("Cloud deletion was not permitted for this recognition.")
+
     def fetch_page(self, user_id: str, offset: int, limit: int) -> list[dict]:
         if not self.user_id or user_id != self.user_id:
             raise ValueError("Cannot read history for another account.")
@@ -284,6 +297,13 @@ class SupabaseGateway:
         )
         return response.data or []
 
+    def event_exists(self, user_id: str, event_uuid: str) -> bool:
+        if not self.user_id or user_id != self.user_id:
+            raise ValueError("Cannot read history for another account.")
+        response = (self.client.table("recognitions").select("id")
+                    .eq("id", event_uuid).eq("user_id", user_id).limit(1).execute())
+        return bool(response.data)
+
 
 class SyncEngine:
     def __init__(self, store: HistoryStore, gateway: SupabaseGateway, page_size: int = 200):
@@ -294,6 +314,11 @@ class SyncEngine:
     def sync(self, user_id: str) -> SyncReport:
         if self.gateway.user_id != user_id:
             raise ValueError("Sync account changed; no data was transferred.")
+        deleted = 0
+        for event_uuid in self.store.pending_deletions(user_id):
+            self.gateway.delete_event(user_id, event_uuid)
+            self.store.mark_deletion_synced(user_id, event_uuid)
+            deleted += 1
         uploaded = 0
         for row in self.store.pending(user_id):
             event = {
@@ -309,10 +334,17 @@ class SyncEngine:
 
         downloaded = 0
         offset = 0
+        remote_ids: set[str] = set()
         while True:
             page = self.gateway.fetch_page(user_id, offset, self.page_size)
             if not page:
                 break
+            remote_ids.update(str(record["id"]) for record in page)
             downloaded += self.store.merge_remote(user_id, page)
             offset += len(page)
-        return SyncReport(user_id, uploaded, downloaded, self.store.pending_count(user_id))
+        missing = self.store.uploaded_ids(user_id) - remote_ids
+        confirmed_deleted = {event_uuid for event_uuid in missing
+                             if not self.gateway.event_exists(user_id, event_uuid)}
+        deleted += self.store.prune_remote_deleted(user_id, confirmed_deleted)
+        return SyncReport(user_id, uploaded, downloaded, self.store.pending_count(user_id),
+                          deleted, len(self.store.pending_deletions(user_id)))
