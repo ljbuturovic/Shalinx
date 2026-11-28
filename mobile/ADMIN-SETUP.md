@@ -14,7 +14,7 @@ To enable deletion across devices, apply [`20261127_recognition_delete.sql`](../
 
 ## EAS and device check
 
-Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run expo-check`, then `npx expo config --type introspect` from `mobile/`. Confirm bundle ID, scheme, version `0.5.0`, build number and Apple sign-in entitlement. The EAS project `@ljubomir/shalinx` is linked, and its first development build completed successfully on 2026-11-27. Confirm Apple Team `KUUW394LCN`, the existing App ID, and the registered iPhone before any rebuild. The `development` and `internal` profiles are for real-device testing; `production` exists but should not be used until public-release work is complete.
+Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run expo-check`, then `npx expo config --type introspect` from `mobile/`. Confirm bundle ID, scheme, version `0.6.0`, build number 3 and Apple sign-in entitlement. The EAS project `@ljubomir/shalinx` is linked, and its development builds completed successfully on 2026-11-27. Confirm Apple Team `KUUW394LCN` and the existing App ID before a production build. The `development` and `internal` profiles are for real-device testing; `production` creates a store-distribution build for TestFlight and does not submit it automatically.
 
 First run the in-app microphone WAV test **without upload** on a real iPhone. Inspect the reported byte length/duration, confirm the Apple/Google callbacks and unchanged UUID, and only then request approval for a minimal paid recognition test. Check iPhone-to-Linux and Linux-to-iPhone history, quota sharing, second-account isolation, interrupted recording and offline behavior. No real-device or EAS result is claimed by this source change.
 

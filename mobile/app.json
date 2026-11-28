@@ -3,7 +3,7 @@
     "name": "Shalinx",
     "slug": "shalinx",
     "icon": "./assets/icon.png",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "scheme": "shalinx",
     "orientation": "portrait",
     "platforms": [
@@ -12,7 +12,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.buturovic.shalinx",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {

@@ -26,7 +26,7 @@ pipx install --force .
 
 If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Use **Sign in** to choose Apple, Google, or email/password; no AudD token is needed on your computer.
 
-The packaged version in this checkout is still v0.5.0 while v0.6 release-candidate work is reviewed locally. It may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
+The packaged version in this checkout is v0.6.0. It has not been published to PyPI. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
 
 Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation. The Linux window uses the Shalinx iPhone icon beside its title and shows the latest result only after a recognition.
 
@@ -70,7 +70,7 @@ The five v0.6 migrations and both Edge Functions passed hosted disposable-accoun
 
 `public.recognitions` is an event table: `id` is a stable UUID per recognition, `user_id` is the Supabase Auth owner UUID, and `recognized_at` is a UTC `timestamptz`. Title, artist, album, release date, song link, and recognition metadata (`metadata` JSONB) travel with the event. Older direct recognitions may contain the full AudD response; hosted v0.3 recognitions contain sanitized result fields. Repeated recognitions of the same song have different IDs. The iPhone client uses the publishable key with the signed-in user's JWT; RLS allows only that user's reads, inserts, and, after the deletion migration, deletes. Audio, artwork files, and the AudD token are not synchronized.
 
-## iPhone development build (v0.5)
+## iPhone app (v0.6)
 
 The [iPhone app](mobile/README.md) lives in `mobile/` and uses the same Supabase account, recognition endpoint and history as Linux. Apple and Google sign-in, live song recognition, two-way history sync, and deletion across devices have worked on a physical iPhone. Recognition records ten seconds from the iPhone microphone. Music played through the same iPhone speaker can continue during recording; headphones and Bluetooth output are not captured by that microphone. History shows cover art when the song link supplies it and a music-note placeholder otherwise.
 

@@ -1,4 +1,4 @@
-# Shalinx iPhone release-candidate source (v0.6 work; packaged v0.5.0)
+# Shalinx iPhone v0.6.0 release-candidate source
 
 This Expo SDK 56 / React Native / TypeScript app uses the Shalinx Supabase backend. It is an internal test build; the production URL and publishable key remain the defaults.
 
