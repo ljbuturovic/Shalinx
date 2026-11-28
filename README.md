@@ -26,7 +26,7 @@ pipx install --force .
 
 If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Use **Sign in** to choose Apple, Google, or email/password; no AudD token is needed on your computer.
 
-This source checkout is v0.5.0 and may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
+The packaged version in this checkout is still v0.5.0 while v0.6 release-candidate work is reviewed locally. It may be newer than the current PyPI release. To test it without publishing, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
 
 Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation. The Linux window uses the Shalinx iPhone icon beside its title and shows the latest result only after a recognition.
 
@@ -36,15 +36,15 @@ History is stored in `${XDG_DATA_HOME:-~/.local/share}/shalinx/history.sqlite3`.
 
 ## Hosted recognition (v0.3)
 
-Hosted recognition is the default. Sign in, play music, and click **Identify song**. The administrator's AudD credential stays in the Edge Function secret store; the free allowance is up to 30 attempts per user per month, subject to the server's pause switch, rate limit and global cap. The app never retries an uncertain paid request automatically. The status bar shows the server-reported personal monthly allowance remaining after a response, along with synchronization status. A signed-out user can still view unassociated local history, but must sign in to use hosted recognition.
+Hosted recognition is the default. Sign in, play music, and click **Identify song**. The administrator's AudD credential stays in the Edge Function secret store; the current allowance is up to 30 attempts per user per month, subject to the server's pause switch, rate limit and global cap. Availability and limits may change. The app never retries an uncertain provider request automatically. The status bar shows the server-reported personal monthly allowance remaining after a response, along with synchronization status. A signed-out user can still view unassociated local history, but must sign in to use hosted recognition.
 
 The public Supabase URL and publishable key are bundled in v0.3. Developers can override them with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. For explicit direct recognition with your **own** AudD credential and billing, set `SHALINX_RECOGNITION_MODE=direct` and `AUDD_API_TOKEN`; the app never silently switches to direct mode.
 
-The administrator must first run the [v0.3 SQL migration](supabase/migrations/20261126_hosted_recognition.sql), add the AudD Edge Function secret, deploy the function, test the safeguards, and then enable recognition. See the [deployment guide and HTTP contract](docs/hosted-recognition.md). None of these server operations happen during client installation.
+The administrator must first run the [v0.3 SQL migration](supabase/migrations/20261126_hosted_recognition.sql), add the AudD Edge Function secret, deploy the function, test the safeguards, and then enable recognition. None of these server operations happen during client installation.
 
 ## Optional Supabase sync
 
-1. Use the existing Supabase project. For browser sign-in, follow [the administrator OAuth setup guide](docs/oauth-setup.md). Google and Apple sign-in are configured and have been tested with existing accounts on iPhone; a different Supabase project needs its own provider configuration.
+1. Use the existing Supabase project. Google and Apple sign-in are configured and have been tested with existing accounts on iPhone; a different Supabase project needs its own provider configuration.
 2. Run [`supabase/migrations/20261126_recognitions.sql`](supabase/migrations/20261126_recognitions.sql) once in the project's SQL Editor. This creates `public.recognitions`, enables RLS, revokes anonymous table access, and grants authenticated clients only `SELECT` and `INSERT`. Do not run the migration with the desktop app.
 3. The bundled public project values work for the Shalinx project. For a different project, override them before starting Shalinx:
 
@@ -60,6 +60,12 @@ On the first sign-in with older unassociated local history, Shalinx asks whether
 
 The app stores Supabase access and refresh tokens in Linux Secret Service when available. Otherwise it uses a private `0600` file in `~/.local/state/shalinx` (or `XDG_STATE_HOME/shalinx`) inside a `0700` directory. This fallback protects against other local users but is not encrypted against someone with access to your Linux account. It never stores passwords, provider tokens, AudD tokens or audio recordings in SQLite.
 
+### Account deletion (v0.6 candidate; backend deployment required)
+
+**Account → Delete account** requests a fresh linked sign-in and explicit confirmation. Once the server confirms deletion, Shalinx removes that account's local history and saved credentials; other connected devices remove their copies on their next online account check. Anonymous local history and other accounts' rows remain. Offline devices cannot be wiped instantly. If the server cannot confirm completion, retry from Account settings or contact support; recognition is blocked while deletion is pending. This action is distinct from deleting one song or signing out. The account-deletion endpoint and migration are **not deployed by this checkout**, so do not use this candidate against the current hosted project before the administrator's release steps.
+
+The earlier v0.6 account-deletion migration and Edge Functions passed disposable-account staging validation, but are **not deployed to production**. The new policy-acceptance and usage-cleanup migration has local SQL validation only. The public [Privacy Policy](https://ljbuturovic.github.io/Shalinx/privacy/), [Terms of Use](https://ljbuturovic.github.io/Shalinx/terms/), and [Support page](https://ljbuturovic.github.io/Shalinx/) are built into both clients. Linux can override them with `SHALINX_PRIVACY_URL`, `SHALINX_TERMS_URL`, and `SHALINX_SUPPORT_URL`. Hosted recognition requires an account-level confirmation of age 16+, Terms acceptance and Privacy acknowledgment once the administrator enables the server gate. The current policy version is `2026-11-27`; a later version requires a new confirmation. The gate defaults to off during rollout so older clients keep working until updated clients are available.
+
 ### Cloud schema shared with iPhone
 
 `public.recognitions` is an event table: `id` is a stable UUID per recognition, `user_id` is the Supabase Auth owner UUID, and `recognized_at` is a UTC `timestamptz`. Title, artist, album, release date, song link, and recognition metadata (`metadata` JSONB) travel with the event. Older direct recognitions may contain the full AudD response; hosted v0.3 recognitions contain sanitized result fields. Repeated recognitions of the same song have different IDs. The iPhone client uses the publishable key with the signed-in user's JWT; RLS allows only that user's reads, inserts, and, after the deletion migration, deletes. Audio, artwork files, and the AudD token are not synchronized.
@@ -71,6 +77,8 @@ The [iPhone app](mobile/README.md) lives in `mobile/` and uses the same Supabase
 The current build is an internal EAS development client, not an App Store release. Install it using the [iPhone setup and build instructions](mobile/README.md), then run the Expo development server on your computer. The **Test microphone WAV (no upload)** button is an optional development diagnostic; successful live recognitions have already validated the complete path.
 
 See the [two-machine integration test](docs/sync-integration-test.md) for account and RLS checks. Local SQLite history is not encrypted; account separation in the desktop app does not prevent someone with access to your Linux user files from opening the database directly. Each refresh scans all cloud history pages, which may become slow for very large accounts. Supabase access tokens may remain valid until their normal expiry after sign-out; the refresh token is revoked for this device when Supabase is reachable.
+
+The source contains the [account deletion](supabase/migrations/20261128_account_deletion.sql) and [policy acceptance and usage cleanup](supabase/migrations/20261129_policy_acceptance_usage_cleanup.sql) migrations. Ordinary users do not need to configure AudD or Supabase secrets.
 
 ## Development and offline tests
 

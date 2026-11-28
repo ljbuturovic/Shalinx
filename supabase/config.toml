@@ -2,3 +2,6 @@ project_id = "shalinx"
 
 [functions.recognize]
 verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true

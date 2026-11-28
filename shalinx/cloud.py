@@ -1,6 +1,7 @@
 """Supabase authentication and history synchronization."""
 
 from dataclasses import dataclass
+import base64
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import keyring
 from keyring.backends.SecretService import Keyring as SecretServiceKeyring
 from postgrest.exceptions import APIError
 from supabase import ClientOptions, create_client
+from supabase_auth.errors import AuthApiError
 
 from .database import HistoryStore
 from .oauth import OAuthCallback
@@ -54,6 +56,13 @@ class SyncReport:
     pending: int
     deleted: int = 0
     pending_deletions: int = 0
+
+
+@dataclass(frozen=True)
+class PolicyStatus:
+    version: str
+    accepted: bool
+    enforcement_enabled: bool
 
 
 class CredentialVault:
@@ -150,6 +159,27 @@ class SupabaseGateway:
         self.client = self._new_client()
         self.user_id: str | None = None
         self.email: str = ""
+        self.deleted_user_id: str | None = None
+
+    @staticmethod
+    def _deleted_auth_error(error: AuthApiError) -> bool:
+        # Auth may reject an old device's refresh token before getUser can
+        # return user_not_found. An invalid session is no longer a safe owner
+        # for cached rows or pending uploads; a later sign-in can resync.
+        return str(error.code) in {
+            "user_not_found", "session_not_found", "refresh_token_not_found",
+            "invalid_grant", "bad_jwt",
+        } or error.status in {401, 404}
+
+    @staticmethod
+    def _saved_token_user_id(token: str) -> str | None:
+        try:
+            payload = token.split(".")[1]
+            decoded = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            from uuid import UUID
+            return str(UUID(decoded["sub"]))
+        except (IndexError, KeyError, TypeError, ValueError):
+            return None
 
     def _new_client(self):
         return create_client(
@@ -170,9 +200,30 @@ class SupabaseGateway:
         saved = self.vault.load()
         if not saved:
             return None
-        self.client.auth.set_session(saved["access_token"], saved["refresh_token"])
-        verified = self.client.auth.get_user()
+        try:
+            self.client.auth.set_session(saved["access_token"], saved["refresh_token"])
+            verified = self.client.auth.get_user()
+        except AuthApiError as exc:
+            if self._deleted_auth_error(exc):
+                self.deleted_user_id = self._saved_token_user_id(saved.get("access_token", ""))
+                return None
+            raise
         return self._set_account(verified.user if verified else None)
+
+    def account_is_deleted(self) -> bool:
+        if not self.user_id:
+            raise ValueError("No signed-in account.")
+        try:
+            response = self.client.auth.get_user()
+        except AuthApiError as exc:
+            if self._deleted_auth_error(exc):
+                return True
+            raise
+        if not response or not response.user:
+            return True
+        if str(response.user.id) != self.user_id:
+            raise ValueError("Session account changed.")
+        return False
 
     def sign_in(self, email: str, password: str) -> Account:
         self.client = self._new_client()
@@ -198,7 +249,7 @@ class SupabaseGateway:
         return {identity.provider for identity in user.identities if identity.provider}
 
     def oauth(self, provider: str, callback: OAuthCallback, link: bool = False,
-              browser_open=None) -> Account:
+              browser_open=None, expected_user_id: str | None = None) -> Account:
         if provider not in ("google", "apple"):
             raise ValueError("Unsupported sign-in provider.")
         if link and not self.user_id:
@@ -224,8 +275,48 @@ class SupabaseGateway:
             raise ValueError("Supabase did not verify the signed-in account.")
         if link and str(user.id) != original_id:
             raise ValueError("Linking returned a different account. Original session preserved.")
+        if expected_user_id is not None and str(user.id) != expected_user_id:
+            raise ValueError("That provider identity belongs to another Shalinx account.")
         self.client = candidate
         return self._set_account(user)
+
+    def reauthenticate_password(self, password: str, expected_user_id: str) -> None:
+        if self.user_id != expected_user_id or not self.email or not password:
+            raise ValueError("Sign in again before deleting this account.")
+        candidate = self._new_client()
+        response = candidate.auth.sign_in_with_password({"email": self.email, "password": password})
+        verified = candidate.auth.get_user()
+        if not response.user or not verified or not verified.user or (
+            str(response.user.id) != expected_user_id or str(verified.user.id) != expected_user_id
+        ):
+            raise ValueError("Password verification did not match this account.")
+        self.client = candidate
+        self._set_account(response.user)
+
+    def delete_account(self) -> str:
+        """Return Apple revocation status only after server-confirmed deletion."""
+        token = self.recognition_access_token()
+        response = httpx.post(
+            f"{self.config.url}/functions/v1/delete-account",
+            headers={"apikey": self.config.publishable_key, "authorization": f"Bearer {token}"},
+            json={}, timeout=30,
+        )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Deletion response could not be verified.") from exc
+        if body.get("version") != 1:
+            raise RuntimeError("Deletion response could not be verified.")
+        if response.status_code == 200 and body.get("code") == "deleted":
+            status = body.get("apple_revocation")
+            if status not in ("revoked", "manual_required", "not_linked"):
+                raise RuntimeError("Apple revocation status was not reported.")
+            return status
+        if body.get("code") == "reauthentication_required":
+            raise ValueError("Sign in again to confirm account deletion.")
+        if body.get("code") in ("deletion_pending", "deletion_unconfirmed", "deletion_not_started"):
+            raise RuntimeError("Deletion is pending. Recognition is blocked; retry or contact support.")
+        raise RuntimeError("Deletion could not be confirmed. Check your connection and retry.")
 
     def sign_out(self) -> None:
         self.vault.clear()
@@ -257,6 +348,30 @@ class SupabaseGateway:
             raise ValueError("Session account changed.")
         self.vault.save(session)
         return session.access_token
+
+    def policy_status(self) -> PolicyStatus:
+        if not self.user_id:
+            raise ValueError("Sign in to review the Terms and Privacy Policy.")
+        data = self.client.rpc("account_policy_status").execute().data
+        if not isinstance(data, list) or len(data) != 1:
+            raise RuntimeError("Policy status is unavailable. Try again when online.")
+        row = data[0]
+        if not isinstance(row, dict) or not isinstance(row.get("policy_version"), str) or not row["policy_version"]:
+            raise RuntimeError("Policy status is unavailable. Try again when online.")
+        return PolicyStatus(row["policy_version"], row.get("accepted") is True,
+                            row.get("enforcement_enabled") is True)
+
+    def accept_policy(self, version: str) -> PolicyStatus:
+        if not self.user_id or not version:
+            raise ValueError("Sign in before accepting the current policy.")
+        self.client.rpc("accept_account_policy", {
+            "p_expected_user_id": self.user_id, "p_policy_version": version, "p_age_16_plus": True,
+            "p_terms_accepted": True, "p_privacy_acknowledged": True,
+        }).execute()
+        status = self.policy_status()
+        if not status.accepted or status.version != version:
+            raise RuntimeError("Policy acceptance could not be confirmed. Try again.")
+        return status
 
     def insert_event(self, event: dict) -> None:
         if not self.user_id or event["user_id"] != self.user_id:

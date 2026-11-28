@@ -8,20 +8,33 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioStream } from 'expo-audio';
 import type { Session } from '@supabase/supabase-js';
-import { signInWithApple, signInWithGoogle } from './src/auth';
+import { captureAppleProof, signInWithApple, signInWithGoogle, type AppleProof } from './src/auth';
 import appConfig from './app.json';
 import { artworkUrl } from './src/artwork';
-import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './src/client';
+import { clearDeletedAccountLocal, deleteAccount } from './src/accountDeletion';
+import { supabase, AUTH_STORAGE_KEY, SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY } from './src/client';
+import { secureStorage } from './src/secureStorage';
 import { deleteHistory, excludeDeleted, fetchHistory, insertHistory, mergeHistory,
   newHistoryRow, type HistoryRow } from './src/history';
-import { flushPendingDeletes, forgetDelete, pendingDeleteIds, rememberDelete } from './src/deletions';
+import { clearPendingDeletes, flushPendingDeletes, forgetDelete, pendingDeleteIds,
+  rememberDelete } from './src/deletions';
 import { isCurrentAccount } from './src/identity';
 import { clearPending, flushPending, forgetPending, pendingFor, rememberPending } from './src/pending';
+import { acceptPolicy, fetchPolicyStatus, type PolicyStatus } from './src/policy';
 import { recognize, type Song } from './src/recognition';
 import { pcmToWav, type PcmChunk } from './src/wav';
 
 type Phase = 'idle' | 'recording' | 'recognizing';
 const LIMIT = 50;
+const accountSessionInvalid = (error: { code?: string; status?: number } | null) =>
+  !!error && (error.status === 401 || error.code === 'user_not_found' ||
+    error.code === 'session_not_found' || error.code === 'refresh_token_not_found');
+const PUBLIC_PAGES = {
+  privacy: process.env.EXPO_PUBLIC_SHALINX_PRIVACY_URL || 'https://ljbuturovic.github.io/Shalinx/privacy/',
+  terms: process.env.EXPO_PUBLIC_SHALINX_TERMS_URL || 'https://ljbuturovic.github.io/Shalinx/terms/',
+  support: process.env.EXPO_PUBLIC_SHALINX_SUPPORT_URL || 'https://ljbuturovic.github.io/Shalinx/',
+};
 const isHttps = (value: string | null) => {
   if (!value) return false;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
@@ -46,6 +59,11 @@ function AppScreen() {
   const [session, setSession] = useState<Session | null>(null);
   const [booting, setBooting] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deletionPending, setDeletionPending] = useState(false);
+  const [policyStatus, setPolicyStatus] = useState<PolicyStatus | null>(null);
+  const [policyChecks, setPolicyChecks] = useState({ age: false, terms: false, privacy: false });
+  const [policyBusy, setPolicyBusy] = useState(false);
   const [emailMode, setEmailMode] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -89,12 +107,34 @@ function AppScreen() {
     void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
   }, [stream]);
 
+  const purgeDeletedLocal = useCallback(async (userId: string): Promise<boolean> => {
+    if (ownerRef.current !== userId) return true;
+    epochRef.current++; attemptRef.current++; ownerRef.current = null;
+    stopCapture(); chunksRef.current = []; busyRef.current = false;
+    setRows([]); setSelected(null); setLatest(null); setRemaining(null);
+    setMoreAvailable(false); setSession(null); setPhase('idle');
+    setDeletionPending(false);
+    return clearDeletedAccountLocal(userId, {
+      clearPending, clearPendingDeletes,
+      signOut: async () => { const { error } = await supabase.auth.signOut({ scope: 'local' });
+        if (error && error.code !== 'user_not_found') throw error; },
+      clearSavedSession: () => secureStorage.removeItem(AUTH_STORAGE_KEY),
+    });
+  }, [stopCapture]);
+
   const refreshHistory = useCallback(async (userId: string, append = false) => {
     const epoch = epochRef.current;
     if (ownerRef.current !== userId) return;
     setLoadingHistory(true);
     try {
       const verified = await supabase.auth.getUser();
+      if (accountSessionInvalid(verified.error) ||
+          (!verified.error && !verified.data.user)) {
+        const clean = await purgeDeletedLocal(userId);
+        setMessage(clean ? 'Session is no longer valid. Local account history was cleared.' :
+          'Session is no longer valid. Some local data could not be cleared; contact support.');
+        return;
+      }
       if (verified.error || verified.data.user?.id !== userId) throw new Error('Session unavailable.');
       await flushPendingDeletes(supabase, userId,
         () => isCurrentAccount(ownerRef.current, epochRef.current, userId, epoch));
@@ -128,7 +168,7 @@ function AppScreen() {
     } finally {
       if (epoch === epochRef.current) setLoadingHistory(false);
     }
-  }, []);
+  }, [purgeDeletedLocal]);
 
   useEffect(() => {
     const subscription = supabase.auth.onAuthStateChange((_event, nextSession) => {
@@ -142,7 +182,8 @@ function AppScreen() {
         cursorRef.current = null;
         hiddenIdsRef.current = new Set();
         setRows([]); setSelected(null); setLatest(null); setRemaining(null);
-        setMoreAvailable(false); setSyncMessage(''); setPhase('idle');
+        setMoreAvailable(false); setSyncMessage(''); setPhase('idle'); setDeletionPending(false);
+        setPolicyStatus(null); setPolicyChecks({ age: false, terms: false, privacy: false });
       }
       setSession(nextSession);
       setBooting(false);
@@ -161,6 +202,9 @@ function AppScreen() {
   useEffect(() => {
     const userId = session?.user.id;
     if (!userId) return;
+    void fetchPolicyStatus(supabase).then(status => {
+      if (ownerRef.current === userId) setPolicyStatus(status);
+    }).catch(() => { if (ownerRef.current === userId) setMessage('Policy status unavailable. Check your connection.'); });
     void refreshHistory(userId);
     const interval = setInterval(() => {
       if (AppState.currentState === 'active') void refreshHistory(userId);
@@ -212,6 +256,8 @@ function AppScreen() {
       epochRef.current++;
       ownerRef.current = null;
       setRows([]); setSelected(null); setLatest(null); setRemaining(null);
+      setPolicyStatus(null); setPolicyChecks({ age: false, terms: false, privacy: false });
+      setDeletionPending(false);
       await clearPending(userId);
       await supabase.auth.signOut({ scope: 'local' });
       setSession(null); setMessage('Signed out.');
@@ -220,6 +266,105 @@ function AppScreen() {
       Alert.alert('Unsynced history', `${pending.length} recognition(s) have not been saved online. Sign out and discard them?`,
         [{ text: 'Stay signed in', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => { void proceed(); } }]);
     } else await proceed();
+  };
+
+  const performAccountDeletion = async (method: 'email' | 'google' | 'apple',
+                                        emailPassword?: string) => {
+    const userId = ownerRef.current;
+    if (!userId || busyRef.current || authBusyRef.current) return;
+    busyRef.current = true; setDeleteBusy(true);
+    setMessage('Verifying your account…');
+    try {
+      const before = (await supabase.auth.getSession()).data.session;
+      if (!before || before.user.id !== userId) throw new Error('Sign in again before deleting your account.');
+      let appleProof: AppleProof | null = null;
+      if (method === 'email') {
+        const address = before.user.email;
+        if (!address || !emailPassword) throw new Error('Enter your current password.');
+        const { data, error } = await supabase.auth.signInWithPassword({ email: address,
+          password: emailPassword });
+        if (error || !data.user?.id) throw new Error('Password verification failed.');
+        if (data.user.id !== userId) {
+          await supabase.auth.setSession({ access_token: before.access_token,
+            refresh_token: before.refresh_token });
+          throw new Error('That password belongs to another Shalinx account.');
+        }
+      } else if (method === 'google') await signInWithGoogle(userId);
+      else appleProof = await signInWithApple(userId);
+      const verified = await supabase.auth.getUser();
+      if (verified.error || verified.data.user?.id !== userId)
+        throw new Error('Reauthentication did not match this account.');
+      if (!appleProof && verified.data.user.identities?.some(identity => identity.provider === 'apple')) {
+        // A linked Apple identity may be revoked even when Google/email was used
+        // to confirm deletion. If this second prompt is canceled, follow TN3194.
+        try { appleProof = await captureAppleProof(); } catch { /* manual fallback */ }
+      }
+      const current = (await supabase.auth.getSession()).data.session;
+      if (!current || current.user.id !== userId) throw new Error('Session unavailable.');
+      setMessage('Deleting your account…');
+      const result = await deleteAccount(current.access_token, SUPABASE_URL,
+        SUPABASE_PUBLISHABLE_KEY, appleProof);
+      if (result.code === 'deleted') {
+        const clean = await purgeDeletedLocal(userId);
+        const appleNote = result.appleRevocation === 'manual_required' ?
+          ' Apple access could not be revoked automatically. Remove Shalinx in iPhone Settings → your name → Sign in with Apple.' : '';
+        setMessage((clean ? 'Account deleted from Shalinx on all devices.' :
+          'Account deleted online; local cleanup needs support.') + appleNote);
+      } else if (result.code === 'pending' || result.code === 'unavailable') {
+        const check = await supabase.auth.getUser();
+        if (accountSessionInvalid(check.error) || (!check.error && !check.data.user)) {
+          const clean = await purgeDeletedLocal(userId);
+          setMessage(clean ? 'Account deletion confirmed. Local history was cleared.' :
+            'Account deletion confirmed; local cleanup needs support.');
+        } else {
+          setDeletionPending(true);
+          setMessage('Deletion could not be confirmed. Recognition is blocked until you sign in again and retry, or contact support.');
+        }
+      } else if (result.code === 'reauthentication_required') {
+        setMessage('Sign in again to confirm deletion, then retry.');
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Account deletion failed.');
+    } finally { busyRef.current = false; setDeleteBusy(false); }
+  };
+
+  const confirmAccountDeletion = () => {
+    Alert.alert('Delete Shalinx account?',
+      'This permanently removes your account, linked sign-in identities and cloud song history across Linux and iPhone. This is different from deleting one song or signing out. Other devices clear their local copy when they next connect.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue to verification', style: 'destructive', onPress: () => {
+          void (async () => {
+            const verified = await supabase.auth.getUser();
+            if (verified.error || verified.data.user?.id !== ownerRef.current) {
+              setMessage('Sign in again before deleting your account.'); return;
+            }
+            const linked = new Set((verified.data.user.identities ?? []).map(item => item.provider));
+            const options: Parameters<typeof Alert.alert>[2] = [{ text: 'Cancel', style: 'cancel' }];
+            if (linked.has('email')) options.push({ text: 'Email password', onPress: () => {
+              Alert.prompt('Verify password', 'Enter your current Shalinx password.',
+                value => { void performAccountDeletion('email', value); }, 'secure-text');
+            } });
+            if (linked.has('google')) options.push({ text: 'Google',
+              onPress: () => { void performAccountDeletion('google'); } });
+            if (linked.has('apple')) options.push({ text: 'Apple',
+              onPress: () => { void performAccountDeletion('apple'); } });
+            if (options.length === 1) { setMessage('No linked sign-in method is available. Contact support.'); return; }
+            Alert.alert('Verify your identity', 'Sign in again with a linked method to delete this account.', options);
+          })();
+        } },
+      ]);
+  };
+
+  const openAccount = () => {
+    const options: Parameters<typeof Alert.alert>[2] = [
+      { text: 'Close', style: 'cancel' },
+      { text: 'Delete account', style: 'destructive', onPress: confirmAccountDeletion },
+    ];
+    for (const [label, url] of [['Privacy Policy', PUBLIC_PAGES.privacy],
+      ['Terms of Use', PUBLIC_PAGES.terms], ['Support', PUBLIC_PAGES.support]] as const) {
+      if (isHttps(url ?? null)) options.push({ text: label, onPress: () => { void Linking.openURL(url!); } });
+    }
+    Alert.alert('Account settings', session?.user.email ?? session?.user.id ?? '', options);
   };
 
   const confirmDelete = (row: HistoryRow) => {
@@ -313,7 +458,14 @@ function AppScreen() {
           }
         }
       } else if (outcome.kind === 'no_match') setMessage('No song recognized. Try a clearer ten-second sample.');
-      else setMessage(outcome.message);
+      else {
+        setMessage(outcome.message);
+        if (outcome.message.startsWith('Confirm age 16+')) {
+          void fetchPolicyStatus(supabase).then(status => {
+            if (ownerRef.current === userId) setPolicyStatus(status);
+          }).catch(() => {});
+        }
+      }
     } catch (error) {
       if (epoch === epochRef.current) setMessage(error instanceof Error ? error.message : 'Recording failed.');
     } finally {
@@ -323,11 +475,23 @@ function AppScreen() {
 
   const beginRecording = async (testOnly = false) => {
     const userId = ownerRef.current;
-    if ((!userId && !testOnly) || busyRef.current) return;
+    if ((!userId && !testOnly) || busyRef.current || deletionPending) return;
     busyRef.current = true;
     const epoch = epochRef.current;
     const attempt = ++attemptRef.current;
     try {
+      if (!testOnly) {
+        const status = await fetchPolicyStatus(supabase);
+        if (ownerRef.current !== userId || epoch !== epochRef.current) {
+          busyRef.current = false; return;
+        }
+        setPolicyStatus(status);
+        if (!status.accepted) {
+          busyRef.current = false;
+          setMessage('Confirm age 16+, Terms and Privacy Policy before identifying songs.');
+          return;
+        }
+      }
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) throw new Error('Allow microphone access in iPhone Settings to identify nearby music.');
       if (epoch !== epochRef.current || attempt !== attemptRef.current || ownerRef.current !== userId) return;
@@ -355,6 +519,24 @@ function AppScreen() {
     if (isHttps(link)) void Linking.openURL(link!).catch(() => setMessage('Could not open song link.'));
   };
 
+  const confirmPolicy = async () => {
+    const userId = ownerRef.current;
+    const version = policyStatus?.version;
+    if (!userId || !version || policyBusy) return;
+    setPolicyBusy(true);
+    try {
+      const status = await acceptPolicy(supabase, userId, version, policyChecks);
+      if (ownerRef.current === userId) {
+        setPolicyStatus(status);
+        setPolicyChecks({ age: false, terms: false, privacy: false });
+        setMessage('Age, Terms and Privacy confirmation saved for this account.');
+      }
+    } catch (error) {
+      if (ownerRef.current === userId)
+        setMessage(error instanceof Error ? error.message : 'Could not save acceptance.');
+    } finally { setPolicyBusy(false); }
+  };
+
   const button = (label: string, onPress: () => void, disabled = false, primary = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
       style={[styles.button, primary && styles.primary, disabled && styles.disabled]}>
@@ -369,17 +551,22 @@ function AppScreen() {
         <Text style={[styles.heading, { color: colors.text }]}>Shalinx</Text>
         <Text style={[styles.version, { color: colors.muted }]}>v{appConfig.expo.version}</Text>
       </View>
-      {session && button('Account', () => Alert.alert('Account settings',
-        `${session.user.email ?? session.user.id}\n\nLink new sign-in methods from the existing Linux account before using them here.`))}
-      {session && button('Sign out', () => { void signOut(); }, phase !== 'idle')}
+      {session && button('Account', openAccount, deleteBusy)}
+      {session && button('Sign out', () => { void signOut(); }, phase !== 'idle' || deleteBusy)}
     </View>
     {booting ? <ActivityIndicator accessibilityLabel="Checking session" /> : !session ?
       <View style={styles.signIn}>
         <Text style={[styles.intro, { color: colors.text }]}>Recognize nearby music and share your history with Shalinx on Linux.</Text>
+        <Text style={{ color: colors.muted }}>When you tap Identify song, Shalinx sends a roughly ten-second microphone sample through Supabase to AudD. Nearby voices may be captured. No background listening.</Text>
+        {isHttps(PUBLIC_PAGES.privacy ?? null) && button('Privacy Policy',
+          () => { void Linking.openURL(PUBLIC_PAGES.privacy!); })}
+        {isHttps(PUBLIC_PAGES.terms ?? null) && button('Terms of Use',
+          () => { void Linking.openURL(PUBLIC_PAGES.terms!); })}
         {Platform.OS === 'ios' && <AppleAuthentication.AppleAuthenticationButton
           buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
           buttonStyle={dark ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-          cornerRadius={8} style={styles.apple} onPress={() => { void authAction(signInWithApple); }} />}
+          cornerRadius={8} style={styles.apple} onPress={() => { void authAction(async () => {
+            await signInWithApple(); }); }} />}
         {button('Sign in with Google', () => { void authAction(signInWithGoogle); }, authBusy, true)}
         {__DEV__ && button(phase === 'recording' ? `Testing microphone ${seconds}/10 s` :
           'Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
@@ -395,9 +582,25 @@ function AppScreen() {
         </View>}
         <Text accessibilityRole="alert" style={[styles.feedback, { color: colors.muted }]}>{message}</Text>
       </View> : <>
+      {policyStatus && !policyStatus.accepted && <View style={[styles.details, { backgroundColor: colors.panel }]}>
+        <Text style={[styles.title, { color: colors.text }]}>Before identifying songs</Text>
+        {button('Read Terms of Use', () => openLink(PUBLIC_PAGES.terms))}
+        {button('Read Privacy Policy', () => openLink(PUBLIC_PAGES.privacy))}
+        {([
+          ['age', 'I confirm that I am at least 16 years old.'],
+          ['terms', 'I have read and accept the Terms of Use.'],
+          ['privacy', 'I have read and acknowledge the Privacy Policy.'],
+        ] as const).map(([field, label]) => <Pressable key={field} accessibilityRole="checkbox"
+          accessibilityState={{ checked: policyChecks[field] }} accessibilityLabel={label}
+          onPress={() => setPolicyChecks(previous => ({ ...previous, [field]: !previous[field] }))}
+          style={styles.button}><Text style={{ color: colors.text }}>
+            {policyChecks[field] ? '☑' : '☐'} {label}</Text></Pressable>)}
+        {button(policyBusy ? 'Saving confirmation…' : 'Confirm for this account',
+          () => { void confirmPolicy(); }, policyBusy || !Object.values(policyChecks).every(Boolean), true)}
+      </View>}
       {button(phase === 'recording' ? `Recording ${seconds}/10 s` :
         phase === 'recognizing' ? 'Identifying…' : 'Identify song',
-      () => { void beginRecording(); }, phase !== 'idle', true)}
+      () => { void beginRecording(); }, phase !== 'idle' || deleteBusy || deletionPending, true)}
       {phase === 'recording' && button('Cancel recording', cancelRecording)}
       {__DEV__ && button('Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
       <Text accessibilityRole="alert" style={[styles.feedback, { color: colors.text }]}>{message || 'Play music near your iPhone, then tap Identify song.'}</Text>

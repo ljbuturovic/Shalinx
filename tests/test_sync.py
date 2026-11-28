@@ -10,13 +10,48 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from postgrest.exceptions import APIError
+from supabase_auth.errors import AuthApiError
 from shalinx.cloud import CloudConfig, CredentialVault, SupabaseGateway, SyncEngine
 from shalinx.database import HistoryStore
 from shalinx.provider import Song
+from shalinx.sync_worker import CloudWorker
 
 
 ACCOUNT_A = str(uuid4())
 ACCOUNT_B = str(uuid4())
+
+
+class PolicyGatewayTests(unittest.TestCase):
+    def test_status_and_acceptance_are_confirmed_by_server(self):
+        gateway = object.__new__(SupabaseGateway)
+        gateway.user_id = ACCOUNT_A
+        calls = []
+        state = {"accepted": False}
+
+        class Rpc:
+            def __init__(self, name, params):
+                self.name, self.params = name, params
+
+            def execute(self):
+                calls.append((self.name, self.params))
+                if self.name == "accept_account_policy":
+                    self_outer.assertEqual(self.params, {
+                        "p_expected_user_id": ACCOUNT_A,
+                        "p_policy_version": "2026-11-27", "p_age_16_plus": True,
+                        "p_terms_accepted": True, "p_privacy_acknowledged": True,
+                    })
+                    state["accepted"] = True
+                    return SimpleNamespace(data=None)
+                return SimpleNamespace(data=[{"policy_version": "2026-11-27",
+                                              "accepted": state["accepted"],
+                                              "enforcement_enabled": False}])
+
+        self_outer = self
+        gateway.client = SimpleNamespace(rpc=lambda name, params=None: Rpc(name, params))
+        self.assertFalse(gateway.policy_status().accepted)
+        self.assertTrue(gateway.accept_policy("2026-11-27").accepted)
+        self.assertEqual([name for name, _ in calls],
+                         ["account_policy_status", "accept_account_policy", "account_policy_status"])
 
 
 def song(title="Track"):
@@ -74,6 +109,69 @@ class FakeGateway:
 
 
 class MigrationTests(unittest.TestCase):
+    def test_desktop_confirmed_deletion_clears_only_the_selected_account(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            store.add(song("Anonymous"))
+            store.add(song("A"), ACCOUNT_A)
+            store.add(song("B"), ACCOUNT_B)
+            store.delete(store.recent(ACCOUNT_A)[0]["id"], ACCOUNT_A)
+            calls = []
+
+            class Gateway:
+                user_id = ACCOUNT_A
+                vault = SimpleNamespace(clear=lambda: calls.append("credentials"))
+
+                def reauthenticate_password(self, password, expected):
+                    self.test_values = (password, expected)
+
+                def delete_account(self):
+                    calls.append("server_confirmed")
+                    return "not_linked"
+
+                def sign_out(self):
+                    self.vault.clear()
+
+            gateway = Gateway()
+            worker = CloudWorker(CloudConfig("https://example.test", "public"), store)
+            worker.gateway = gateway
+            outcomes = []
+            worker.account_deletion_finished.connect(lambda *args: outcomes.append(args))
+            worker.delete_account("email", "dummy-password")
+            self.assertEqual(gateway.test_values, ("dummy-password", ACCOUNT_A))
+            self.assertEqual(calls, ["server_confirmed", "credentials"])
+            self.assertEqual(outcomes[0][1], "deleted")
+            self.assertEqual(store.recent(ACCOUNT_A), [])
+            self.assertEqual(store.pending_deletions(ACCOUNT_A), [])
+            self.assertEqual([row["title"] for row in store.recent(ACCOUNT_B)], ["B"])
+            self.assertEqual([row["title"] for row in store.recent()], ["Anonymous"])
+            self.assertTrue(store.is_session_restore_blocked("https://example.test"))
+
+    def test_invalid_remote_session_is_cleared_without_treating_network_error_as_deletion(self):
+        self.assertTrue(SupabaseGateway._deleted_auth_error(
+            AuthApiError("old session", 401, "session_not_found")))
+        self.assertTrue(SupabaseGateway._deleted_auth_error(
+            AuthApiError("old token", 400, "refresh_token_not_found")))
+        self.assertFalse(SupabaseGateway._deleted_auth_error(
+            AuthApiError("service unavailable", 503, "service_unavailable")))
+
+    def test_account_purge_keeps_anonymous_and_other_account_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = HistoryStore(Path(folder) / "history.sqlite3")
+            store.add(song("Anonymous"))
+            store.add(song("A"), ACCOUNT_A)
+            store.add(song("B"), ACCOUNT_B)
+            store.mark_claim_prompted(ACCOUNT_A)
+            store.mark_claim_prompted(ACCOUNT_B)
+            store.delete(store.recent(ACCOUNT_A)[0]["id"], ACCOUNT_A)
+            store.purge_account(ACCOUNT_A)
+            self.assertEqual(store.recent(ACCOUNT_A), [])
+            self.assertEqual(store.pending_deletions(ACCOUNT_A), [])
+            self.assertFalse(store.was_claim_prompted(ACCOUNT_A))
+            self.assertEqual([row["title"] for row in store.recent(ACCOUNT_B)], ["B"])
+            self.assertTrue(store.was_claim_prompted(ACCOUNT_B))
+            self.assertEqual([row["title"] for row in store.recent()], ["Anonymous"])
+
     def test_existing_local_deletion_becomes_pending_cloud_deletion(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "history.sqlite3"

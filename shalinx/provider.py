@@ -102,6 +102,7 @@ class HostedProvider:
                 "monthly_exhausted": "Your monthly recognition allowance is used up.",
                 "global_exhausted": "Hosted recognition is temporarily unavailable.",
                 "duplicate": "This request was already submitted. Start a new identification if needed.",
+                "consent_required": "Confirm age 16+, Terms and Privacy Policy in Account settings before identifying songs.",
                 "invalid_audio": "The recording format was rejected.",
                 "audio_too_large": "The recording is too large.",
                 "upstream_failure": "Recognition service failed. This attempt may count toward your allowance.",

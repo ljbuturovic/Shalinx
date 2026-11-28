@@ -14,7 +14,7 @@ test('maps match, no match, paused, quotas and unknown errors', () => {
   if (match.kind === 'match') assert.equal(match.song.title, '夜に駆ける');
   assert.deepEqual(parseRecognition({ ...base, code: 'no_match' }, 200, requestId), { kind: 'no_match', remaining: 29 });
   for (const code of ['paused', 'rate_limited', 'monthly_exhausted', 'global_exhausted',
-                      'duplicate', 'unauthorized', 'unavailable', 'upstream_failure']) {
+                      'duplicate', 'consent_required', 'unauthorized', 'unavailable', 'upstream_failure']) {
     const outcome = parseRecognition({ ...base, code }, 503, requestId);
     assert.equal(outcome.kind, 'error');
     if (outcome.kind === 'error') assert.ok(outcome.message.length > 10);

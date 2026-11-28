@@ -64,10 +64,12 @@ test('no match and upstream failure each use a reservation', async () => {
 });
 
 test('reservation outcomes never contact AudD', async () => {
-  for (const code of ['duplicate', 'paused', 'rate_limited', 'monthly_exhausted',
+  for (const code of ['duplicate', 'paused', 'consent_required', 'rate_limited', 'monthly_exhausted',
     'global_exhausted', 'unavailable']) {
     const { handler, counts } = setup({ outcome: code });
-    assert.equal((await (await handler(request())).json()).code, code);
+    const response = await handler(request());
+    assert.equal((await response.json()).code, code);
+    if (code === 'consent_required') assert.equal(response.status, 403);
     assert.deepEqual(counts(), [1, 0]);
   }
 });

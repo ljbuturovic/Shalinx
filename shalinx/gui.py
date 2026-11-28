@@ -12,15 +12,15 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFormLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem,
     QToolButton, QVBoxLayout, QWidget,
 )
 
 from .audio import AudioCaptureError, capture_desktop_audio
 from .artwork import ArtworkLoader, thumbnail_url
-from .cloud import Account, CloudConfig, SyncReport
+from .cloud import Account, CloudConfig, PolicyStatus, SyncReport
 from .database import HistoryStore
 from .provider import AudDProvider, HostedProvider, RecognitionError, RecognitionProvider, Song
 from .sync_worker import CloudWorker
@@ -82,6 +82,9 @@ class MainWindow(QMainWindow):
     cloud_prepare_recognition_requested = Signal()
     cloud_oauth_requested = Signal(str, bool)
     cloud_identities_requested = Signal()
+    cloud_delete_account_requested = Signal(str, str)
+    cloud_policy_status_requested = Signal()
+    cloud_accept_policy_requested = Signal(str)
 
     def __init__(self, store: HistoryStore | None = None,
                  provider: RecognitionProvider | None = None):
@@ -104,8 +107,11 @@ class MainWindow(QMainWindow):
         self.provider_status: dict[str, bool] = {}
         self.oauth_busy = False
         self.sign_out_pending = False
+        self.deletion_busy = False
+        self.deletion_pending = False
         self.account_email = ""
         self.account_settings_dialog: QDialog | None = None
+        self.policy_dialog: QDialog | None = None
         self.linked_providers: set[str] | None = None
         try:
             self.cloud_config = CloudConfig.from_environment()
@@ -310,6 +316,9 @@ class MainWindow(QMainWindow):
     def identify(self) -> None:
         if self.thread is not None or self.awaiting_recognition_token:
             return
+        if self.deletion_busy or self.deletion_pending:
+            self.status_label.setText("Account deletion is pending. Retry from Account settings or contact support.")
+            return
         if self.provider is None:
             if not self.active_user_id or self.cloud_worker is None:
                 if not self.active_user_id and self.cloud_config:
@@ -404,16 +413,22 @@ class MainWindow(QMainWindow):
         self.cloud_sign_in_requested.connect(self.cloud_worker.sign_in)
         self.cloud_oauth_requested.connect(self.cloud_worker.oauth)
         self.cloud_identities_requested.connect(self.cloud_worker.load_identities)
+        self.cloud_delete_account_requested.connect(self.cloud_worker.delete_account)
         self.cloud_sign_out_requested.connect(self.cloud_worker.sign_out)
         self.cloud_sync_requested.connect(self.cloud_worker.sync)
         self.cloud_prepare_recognition_requested.connect(self.cloud_worker.prepare_recognition)
+        self.cloud_policy_status_requested.connect(self.cloud_worker.load_policy_status)
+        self.cloud_accept_policy_requested.connect(self.cloud_worker.accept_policy)
         self.cloud_worker.auth_changed.connect(self.on_auth_changed)
         self.cloud_worker.providers_ready.connect(self.on_providers_ready)
         self.cloud_worker.oauth_finished.connect(self.on_oauth_finished)
         self.cloud_worker.identities_ready.connect(self.on_identities_ready)
+        self.cloud_worker.account_deletion_finished.connect(self.on_account_deletion_finished)
         self.cloud_worker.signed_out.connect(self.on_signed_out)
         self.cloud_worker.sync_finished.connect(self.on_sync_finished)
         self.cloud_worker.recognition_ready.connect(self.on_recognition_ready)
+        self.cloud_worker.policy_status_ready.connect(self.on_policy_status_ready)
+        self.cloud_worker.policy_accepted.connect(self.on_policy_accepted)
         self.cloud_thread.finished.connect(self.on_cloud_thread_finished)
         self.cloud_thread.finished.connect(self.cloud_worker.deleteLater)
         self.cloud_thread.finished.connect(self.cloud_thread.deleteLater)
@@ -432,17 +447,75 @@ class MainWindow(QMainWindow):
             self.identify_button.setEnabled(True)
             self.status_label.setText(error or "Sign in again before identifying a song.")
             return
+        if self.deletion_busy or self.deletion_pending:
+            self.identify_button.setEnabled(False)
+            return
         self._start_recognition(HostedProvider(
             self.cloud_config.url, self.cloud_config.publishable_key, token, str(uuid4())
         ))
+
+    @Slot(str, object, str)
+    def on_policy_status_ready(self, user_id: str, status: PolicyStatus | None, error: str) -> None:
+        if user_id != self.active_user_id or self.close_when_finished:
+            return
+        if error or status is None:
+            self.cloud_status_label.setText(error or "Policy status unavailable.")
+        elif not status.accepted:
+            self.show_policy_dialog(status.version)
+
+    def show_policy_dialog(self, policy_version: str) -> None:
+        if self.policy_dialog is not None:
+            self.policy_dialog.raise_()
+            self.policy_dialog.activateWindow()
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Confirm Shalinx account terms")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Confirm these once for your account before hosted recognition."))
+        for label, url in self._public_pages():
+            if label == "Support":
+                continue
+            link = QPushButton(f"Read {label}")
+            link.clicked.connect(lambda checked=False, page=url: QDesktopServices.openUrl(QUrl(page)))
+            layout.addWidget(link)
+        checks = [QCheckBox("I confirm that I am at least 16 years old."),
+                  QCheckBox("I have read and accept the Terms of Use."),
+                  QCheckBox("I have read and acknowledge the Privacy Policy.")]
+        for check in checks:
+            layout.addWidget(check)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        accept = buttons.addButton("Confirm for this account", QDialogButtonBox.ButtonRole.AcceptRole)
+        accept.setEnabled(False)
+        for check in checks:
+            check.toggled.connect(lambda: accept.setEnabled(all(item.isChecked() for item in checks)))
+        accept.clicked.connect(lambda: (accept.setEnabled(False),
+                                        self.cloud_accept_policy_requested.emit(policy_version)))
+        buttons.rejected.connect(dialog.close)
+        layout.addWidget(buttons)
+        self.policy_dialog = dialog
+        dialog.finished.connect(lambda _: setattr(self, "policy_dialog", None))
+        dialog.show()
+
+    @Slot(str, object, str)
+    def on_policy_accepted(self, user_id: str, status: PolicyStatus | None, error: str) -> None:
+        if user_id != self.active_user_id:
+            return
+        if error or status is None or not status.accepted:
+            self.cloud_status_label.setText(error or "Policy acceptance could not be confirmed.")
+            if self.policy_dialog is not None:
+                self.policy_dialog.close()
+            return
+        if self.policy_dialog is not None:
+            self.policy_dialog.close()
+        self.cloud_status_label.setText("Age, Terms and Privacy confirmation saved for this account.")
 
     def _update_account_controls(self) -> None:
         signed_in = bool(self.active_user_id)
         self.sign_in_button.setVisible(not signed_in)
         self.sign_in_button.setEnabled(bool(self.cloud_config) and not self.sign_out_pending)
         self.sign_out_button.setVisible(signed_in)
-        self.sign_out_button.setEnabled(signed_in and not self.oauth_busy)
-        self.account_button.setEnabled(signed_in)
+        self.sign_out_button.setEnabled(signed_in and not self.oauth_busy and not self.deletion_busy)
+        self.account_button.setEnabled(signed_in and not self.deletion_busy)
 
     def account_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -451,6 +524,7 @@ class MainWindow(QMainWindow):
         if self.active_user_id:
             menu.addSeparator()
             menu.addAction("Linked identities", self.show_account_settings)
+            menu.addAction("Review age and terms", lambda: self.cloud_policy_status_requested.emit())
             if self.store.unowned_count() > 0:
                 menu.addAction("Upload local history", self.import_local_history)
             menu.addAction("Refresh history", self.request_sync)
@@ -480,7 +554,29 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         email = menu.addAction("Email / password", self.show_sign_in)
         email.setEnabled(self.cloud_config is not None)
+        self._add_public_page_actions(menu)
         return menu
+
+    def _public_pages(self) -> list[tuple[str, str]]:
+        pages = []
+        for label, name, default in (
+            ("Privacy Policy", "SHALINX_PRIVACY_URL", "https://ljbuturovic.github.io/Shalinx/privacy/"),
+            ("Terms of Use", "SHALINX_TERMS_URL", "https://ljbuturovic.github.io/Shalinx/terms/"),
+            ("Support", "SHALINX_SUPPORT_URL", "https://ljbuturovic.github.io/Shalinx/"),
+        ):
+            url = os.environ.get(name) or default
+            parsed = urlparse(url)
+            if parsed.scheme == "https" and parsed.netloc:
+                pages.append((label, url))
+        return pages
+
+    def _add_public_page_actions(self, menu: QMenu) -> None:
+        pages = self._public_pages()
+        if pages:
+            menu.addSeparator()
+        for label, url in pages:
+            menu.addAction(label, lambda checked=False, page=url:
+                           QDesktopServices.openUrl(QUrl(page)))
 
     def show_sign_in_options(self) -> None:
         if self.active_user_id or not self.cloud_config:
@@ -499,6 +595,13 @@ class MainWindow(QMainWindow):
         password.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("Email", email)
         form.addRow("Password", password)
+        form.addRow(QLabel("Identify song sends a ten-second desktop audio sample through "
+                           "Supabase to AudD when you click it."))
+        for label, url in self._public_pages():
+            link = QPushButton(label)
+            link.clicked.connect(lambda checked=False, page=url:
+                                 QDesktopServices.openUrl(QUrl(page)))
+            form.addRow(link)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -547,6 +650,15 @@ class MainWindow(QMainWindow):
         refresh = QPushButton("Refresh history")
         refresh.clicked.connect(self.request_sync)
         layout.addWidget(refresh)
+        for label, url in self._public_pages():
+            link = QPushButton(label)
+            link.clicked.connect(lambda checked=False, page=url:
+                                 QDesktopServices.openUrl(QUrl(page)))
+            layout.addWidget(link)
+        self.delete_account_button = QPushButton("Delete account…")
+        self.delete_account_button.setToolTip("Permanently delete this account on Linux and iPhone")
+        self.delete_account_button.clicked.connect(self.confirm_delete_account)
+        layout.addWidget(self.delete_account_button)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(dialog.close)
         layout.addWidget(close)
@@ -569,6 +681,84 @@ class MainWindow(QMainWindow):
                      and linked is not None and provider not in linked and not self.oauth_busy))
             self.link_buttons[provider].setVisible(bool(self.provider_status.get(provider)))
         self.settings_import_button.setEnabled(self.store.unowned_count() > 0)
+        self.delete_account_button.setEnabled(
+            not self.deletion_busy and self.thread is None and not self.awaiting_recognition_token
+        )
+
+    def confirm_delete_account(self) -> None:
+        if (not self.active_user_id or self.deletion_busy or
+                self.thread is not None or self.awaiting_recognition_token):
+            return
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Delete Shalinx account")
+        confirmation.setText(
+            "Permanently delete this account, its linked sign-in identities and cloud song "
+            "history across Linux and iPhone? Other devices clear local copies when next online. "
+            "This is different from deleting a song or signing out."
+        )
+        delete_button = confirmation.addButton("Delete account", QMessageBox.ButtonRole.DestructiveRole)
+        confirmation.addButton(QMessageBox.StandardButton.Cancel)
+        confirmation.exec()
+        if confirmation.clickedButton() is not delete_button:
+            return
+        if self.linked_providers is None:
+            self.cloud_status_label.setText("Linked sign-in methods are still loading. Try again shortly.")
+            self.cloud_identities_requested.emit()
+            return
+        choices = []
+        if "email" in self.linked_providers:
+            choices.append("Email / password")
+        if "google" in self.linked_providers and self.provider_status.get("google"):
+            choices.append("Google")
+        if "apple" in self.linked_providers and self.provider_status.get("apple"):
+            choices.append("Apple")
+        if not choices:
+            self.cloud_status_label.setText("No linked sign-in method is available. Contact support.")
+            return
+        selection, accepted = QInputDialog.getItem(
+            self, "Verify your identity", "Sign in again with a linked method:", choices, 0, False
+        )
+        if not accepted:
+            return
+        method = {"Email / password": "email", "Google": "google", "Apple": "apple"}[selection]
+        password = ""
+        if method == "email":
+            password, accepted = QInputDialog.getText(
+                self, "Verify password", "Current password:", QLineEdit.EchoMode.Password
+            )
+            if not accepted or not password:
+                return
+        self.deletion_busy = True
+        self.identify_button.setEnabled(False)
+        self._update_account_controls()
+        self._update_account_settings()
+        self.cloud_status_label.setText("Verifying identity and deleting account…")
+        self.cloud_delete_account_requested.emit(method, password)
+
+    @Slot(str, str, str)
+    def on_account_deletion_finished(self, user_id: str, outcome: str, message: str) -> None:
+        self.deletion_busy = False
+        if user_id != self.active_user_id:
+            return
+        if outcome == "deleted":
+            self.active_user_id = None
+            self.sync_in_progress = False
+            self.account_email = ""
+            self.linked_providers = None
+            self.deletion_pending = False
+            self.allowance_label.clear()
+            self.clear_result()
+            self.identify_button.setEnabled(True)
+            if self.account_settings_dialog is not None:
+                self.account_settings_dialog.close()
+            self.load_history()
+        elif outcome == "pending":
+            self.deletion_pending = True
+        else:
+            self.identify_button.setEnabled(True)
+        self._update_account_controls()
+        self._update_account_settings()
+        self.cloud_status_label.setText(message)
 
     @Slot(str, object)
     def on_identities_ready(self, user_id: str, providers: set[str] | None) -> None:
@@ -625,6 +815,9 @@ class MainWindow(QMainWindow):
             return
         if self.active_user_id != account.user_id and self.account_settings_dialog is not None:
             self.account_settings_dialog.close()
+        if self.active_user_id != account.user_id:
+            self.deletion_pending = False
+            self.identify_button.setEnabled(True)
         self.active_user_id = account.user_id
         self.account_email = account.email
         self.linked_providers = None
@@ -640,6 +833,7 @@ class MainWindow(QMainWindow):
         if self.store.unowned_count() and not self.store.was_claim_prompted(account.user_id):
             self.import_local_history(first_sign_in=True)
         self.request_sync()
+        self.cloud_policy_status_requested.emit()
 
     def import_local_history(self, first_sign_in: bool = False) -> None:
         if not self.active_user_id:
@@ -668,6 +862,10 @@ class MainWindow(QMainWindow):
         if not self.active_user_id:
             return
         self.active_user_id = None
+        if self.policy_dialog is not None:
+            self.policy_dialog.close()
+        self.deletion_pending = False
+        self.identify_button.setEnabled(True)
         self.sign_out_pending = True
         self.account_email = ""
         self.linked_providers = None
@@ -688,7 +886,8 @@ class MainWindow(QMainWindow):
         self.cloud_status_label.setText(warning or "Signed out. Account history is hidden on this device.")
 
     def request_sync(self) -> None:
-        if not self.active_user_id or self.cloud_worker is None or self.sync_in_progress:
+        if (not self.active_user_id or self.cloud_worker is None or self.sync_in_progress
+                or self.deletion_busy or self.deletion_pending):
             return
         self.sync_in_progress = True
         self.cloud_status_label.setText("Syncing history…")

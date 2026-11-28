@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton
 
 from shalinx.database import HistoryStore
-from shalinx.cloud import Account, CloudConfig
+from shalinx.cloud import Account, CloudConfig, PolicyStatus
 from shalinx.gui import MainWindow
 from shalinx.provider import Song
 
@@ -33,6 +33,30 @@ class GuiTests(unittest.TestCase):
         cloud_config = patch("shalinx.gui.CloudConfig.from_environment", return_value=None)
         cloud_config.start()
         self.addCleanup(cloud_config.stop)
+
+    def test_policy_confirmation_requires_all_three_checks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = MainWindow(HistoryStore(Path(folder) / "history.sqlite3"), FakeProvider())
+            window.active_user_id = "account-a"
+            versions = []
+            window.cloud_accept_policy_requested.connect(versions.append)
+            window.on_policy_status_ready("account-a", PolicyStatus("2026-11-27", False, False), "")
+            dialog = window.policy_dialog
+            self.assertIsNotNone(dialog)
+            checks = dialog.findChildren(QCheckBox)
+            self.assertEqual(len(checks), 3)
+            confirm = next(button for button in dialog.findChildren(QPushButton)
+                           if button.text() == "Confirm for this account")
+            self.assertFalse(confirm.isEnabled())
+            checks[0].setChecked(True)
+            checks[1].setChecked(True)
+            self.assertFalse(confirm.isEnabled())
+            checks[2].setChecked(True)
+            self.assertTrue(confirm.isEnabled())
+            confirm.click()
+            self.assertEqual(versions, ["2026-11-27"])
+            dialog.close()
+            window.close()
 
     def test_background_recognition_saves_history_and_removes_temp_file(self):
         captured = []
@@ -190,14 +214,16 @@ class GuiTests(unittest.TestCase):
             window.on_providers_ready({"google": True, "apple": False})
             menu = window.sign_in_menu()
             self.assertEqual([action.text() for action in menu.actions() if action.text()],
-                             ["Apple sign-in unavailable", "Sign in with Google", "Email / password"])
+                             ["Apple sign-in unavailable", "Sign in with Google", "Email / password",
+                              "Privacy Policy", "Terms of Use", "Support"])
             self.assertFalse(menu.actions()[0].isEnabled())
             window.on_auth_changed(Account("account-a", "a@example.com", False), "")
             self.assertEqual(window.account_button.text(), "Account")
             self.assertTrue(window.sign_in_button.isHidden())
             self.assertFalse(window.sign_out_button.isHidden())
             self.assertEqual([action.text() for action in window.account_menu().actions()],
-                             ["Signed in as a@example.com", "", "Linked identities", "Refresh history"])
+                             ["Signed in as a@example.com", "", "Linked identities",
+                              "Review age and terms", "Refresh history"])
             window.show_account_settings()
             self.assertFalse(window.link_buttons["google"].isEnabled())
             window.on_identities_ready("account-a", {"email"})

@@ -14,6 +14,10 @@ export async function pendingDeleteIds(userId: string): Promise<string[]> {
   } catch { return []; }
 }
 
+export async function clearPendingDeletes(userId: string): Promise<void> {
+  await secureStorage.removeItem(key(userId));
+}
+
 export async function rememberDelete(userId: string, id: string): Promise<void> {
   if (!UUID.test(id)) throw new Error('Invalid recognition ID.');
   const ids = await pendingDeleteIds(userId);

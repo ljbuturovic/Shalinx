@@ -111,7 +111,8 @@ export function createRecognitionHandler({ reserve, upstream, token, userId }) {
       return reply(503, "unavailable", requestId);
     }
     if (outcome !== "reserved") {
-      const statuses = { duplicate: 409, paused: 503, rate_limited: 429,
+      const statuses = { duplicate: 409, account_deleting: 403, consent_required: 403,
+        paused: 503, rate_limited: 429,
         monthly_exhausted: 429, global_exhausted: 503 };
       return reply(statuses[outcome] || 503, outcome || "unavailable", requestId,
         Number.isInteger(reservation?.monthly_remaining) ?

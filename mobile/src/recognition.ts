@@ -19,6 +19,7 @@ const messages: Record<string, string> = {
   monthly_exhausted: 'Your monthly recognition allowance is used up.',
   global_exhausted: 'Recognition is temporarily unavailable.',
   duplicate: 'This attempt was already submitted. Start a new identification if needed.',
+  consent_required: 'Confirm age 16+, Terms and Privacy Policy in Account settings before identifying songs.',
   unauthorized: 'Your session expired. Sign in again.',
   unavailable: 'Recognition is temporarily unavailable.',
   upstream_failure: 'Recognition failed. This attempt may count toward your allowance.',

@@ -281,3 +281,10 @@ class HistoryStore:
                 f"DELETE FROM recognitions WHERE id = ? AND {where}",
                 (recognition_id, *parameters),
             )
+
+    def purge_account(self, user_id: str) -> None:
+        """Remove only one deleted account's local rows and sync markers."""
+        with closing(self._connect()) as connection, connection:
+            connection.execute("DELETE FROM recognitions WHERE user_id = ?", (user_id,))
+            connection.execute("DELETE FROM local_tombstones WHERE user_id = ?", (user_id,))
+            connection.execute("DELETE FROM history_claim_prompts WHERE user_id = ?", (user_id,))
