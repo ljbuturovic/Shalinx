@@ -40,8 +40,10 @@ test('one deliberate attempt makes one raw WAV request and never retries timeout
       calls++;
       assert.equal((init?.headers as Record<string, string>)['Content-Type'], 'audio/wav');
       assert.ok(init?.body instanceof ArrayBuffer);
-      throw new Error('timeout');
-    });
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    }, 10);
   assert.equal(calls, 1);
   assert.equal(result.kind, 'error');
 });

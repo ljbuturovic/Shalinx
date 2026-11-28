@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2'
 import { createRemoteJWKSet, decodeJwt, importPKCS8, jwtVerify, SignJWT } from 'npm:jose@6.1.3'
 import { createDeletionHandler } from './core.js'
-import { APPLE_ISSUER, revokeAppleCredential } from './apple.js'
+import { APPLE_ISSUER, normalizeApplePrivateKey, revokeAppleCredential } from './apple.js'
 
 const APPLE_JWKS = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'))
 
@@ -15,15 +15,21 @@ function projectKey(dictionaryName: string, fallbackName: string): string {
 }
 
 async function appleClientSecret(clientId: string): Promise<string | null> {
-  const teamId = Deno.env.get('APPLE_TEAM_ID') || ''
-  const keyId = Deno.env.get('APPLE_KEY_ID') || ''
-  const privateKey = Deno.env.get('APPLE_SIGN_IN_PRIVATE_KEY') || ''
-  if (!teamId || !keyId || !privateKey) return null
-  const key = await importPKCS8(privateKey, 'ES256')
-  return new SignJWT({})
-    .setProtectedHeader({ alg: 'ES256', kid: keyId })
-    .setIssuer(teamId).setSubject(clientId).setAudience(APPLE_ISSUER)
-    .setIssuedAt().setExpirationTime('5m').sign(key)
+  const teamId = (Deno.env.get('APPLE_TEAM_ID') || '').trim()
+  const keyId = (Deno.env.get('APPLE_KEY_ID') || '').trim()
+  const rawKey = Deno.env.get('APPLE_SIGN_IN_PRIVATE_KEY') || ''
+  if (!teamId || !keyId || !rawKey) throw new Error('client_secret_configuration')
+  const privateKey = normalizeApplePrivateKey(rawKey)
+  if (!privateKey) throw new Error('private_key_format')
+  let key
+  try { key = await importPKCS8(privateKey, 'ES256') }
+  catch { throw new Error('private_key_import') }
+  try {
+    return await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256', kid: keyId })
+      .setIssuer(teamId).setSubject(clientId).setAudience(APPLE_ISSUER)
+      .setIssuedAt().setExpirationTime('5m').sign(key)
+  } catch { throw new Error('client_secret_sign') }
 }
 
 async function revokeApple(user: { identities?: Array<Record<string, unknown>> },
@@ -35,6 +41,9 @@ async function revokeApple(user: { identities?: Array<Record<string, unknown>> }
     },
     clientSecret: appleClientSecret,
     send: fetch,
+    diagnostic: (stage: string, oauthError?: string) => console.info(JSON.stringify({
+      event: 'apple_revocation_failure', stage, ...(oauthError ? { oauth_error: oauthError } : {}),
+    })),
   })
 }
 

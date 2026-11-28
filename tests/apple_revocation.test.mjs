@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { APPLE_NATIVE_ID, APPLE_WEB_ID, revokeAppleCredential } from
+import { APPLE_NATIVE_ID, APPLE_WEB_ID, normalizeApplePrivateKey, revokeAppleCredential } from
   '../supabase/functions/delete-account/apple.js';
 
 const user = { identities: [{ provider: 'apple', provider_id: 'linked-subject' }] };
@@ -8,6 +8,7 @@ const user = { identities: [{ provider: 'apple', provider_id: 'linked-subject' }
 function setup(audience = APPLE_NATIVE_ID, options = {}) {
   const calls = [];
   const deps = {
+    diagnostic: (...args) => { calls.push(['diagnostic', ...args]); },
     verifyIdentityToken: async (token, expected) => {
       calls.push(['verify', token, expected]);
       return { sub: token === 'exchanged-id' ?
@@ -18,10 +19,14 @@ function setup(audience = APPLE_NATIVE_ID, options = {}) {
     send: async (url, init) => {
       const body = Object.fromEntries(init.body.entries());
       calls.push(['send', url, body]);
-      if (url.endsWith('/auth/token')) return new Response(JSON.stringify({
-        id_token: 'exchanged-id', refresh_token: 'refresh', access_token: 'access',
-      }), { status: options.exchangeStatus ?? 200 });
-      return new Response(null, { status: options.revokeStatus ?? 200 });
+      if (url.endsWith('/auth/token')) return new Response(JSON.stringify(
+        options.exchangeStatus && options.exchangeStatus !== 200
+          ? { error: 'invalid_client', error_description: 'never log token or secret' }
+          : { id_token: 'exchanged-id', refresh_token: 'refresh', access_token: 'access' }),
+      { status: options.exchangeStatus ?? 200 });
+      return new Response(options.revokeStatus && options.revokeStatus !== 200
+        ? JSON.stringify({ error: 'invalid_grant', error_description: 'never log token or secret' }) : null,
+      { status: options.revokeStatus ?? 200 });
     },
   };
   return { calls, deps };
@@ -55,7 +60,17 @@ test('failed Apple exchange or revoke reports manual fallback', async () => {
   const exchange = setup(APPLE_NATIVE_ID, { exchangeStatus: 400 });
   assert.equal(await revokeAppleCredential(user, 'code', 'id', exchange.deps), false);
   assert.equal(exchange.calls.filter(call => call[0] === 'send').length, 1);
+  assert.deepEqual(exchange.calls.filter(call => call[0] === 'diagnostic'),
+    [['diagnostic', 'authorization_code_exchange', 'invalid_client']]);
   const revoke = setup(APPLE_NATIVE_ID, { revokeStatus: 500 });
   assert.equal(await revokeAppleCredential(user, 'code', 'id', revoke.deps), false);
   assert.equal(revoke.calls.filter(call => call[0] === 'send').length, 2);
+  assert.deepEqual(revoke.calls.filter(call => call[0] === 'diagnostic'),
+    [['diagnostic', 'token_revocation', 'invalid_grant']]);
+});
+
+test('accepts escaped PEM newlines without changing the key material', () => {
+  const pem = '-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----';
+  assert.equal(normalizeApplePrivateKey(pem.replaceAll('\n', '\\n')), pem);
+  assert.equal(normalizeApplePrivateKey('not a private key'), null);
 });

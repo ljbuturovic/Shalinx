@@ -105,6 +105,7 @@ export function createDeletionHandler({ authenticate, begin, revokeApple, delete
         { apple_revocation: appleRevocation });
     } catch (_) { return reply(503, 'deletion_unconfirmed',
       { apple_revocation: appleRevocation }); }
+    if (hasAppleIdentity(user)) console.info(`apple_revocation=${appleRevocation}`);
     return reply(200, 'deleted', { apple_revocation: appleRevocation });
   };
 }

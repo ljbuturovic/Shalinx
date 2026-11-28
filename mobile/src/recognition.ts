@@ -61,22 +61,36 @@ export function parseRecognition(body: unknown, httpStatus: number, requestId: s
 
 export async function recognize(
   wav: Uint8Array, token: string, requestId: string, url: string, key: string,
-  send: typeof fetch = fetch,
+  send: typeof fetch = fetch, timeoutMs = 20_000,
 ): Promise<RecognitionOutcome> {
   if (!validWav(wav) || wav.byteLength > MAX_AUDIO_BYTES) {
     return { kind: 'error', message: 'Recording failed local WAV validation.', remaining: null };
   }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // React Native fetch accepts ArrayBuffer as the binary request body.
-    const response = await send(`${url}/functions/v1/recognize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/wav', apikey: key,
-        Authorization: `Bearer ${token}`, 'x-shalinx-request-id': requestId },
-      body: wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) as ArrayBuffer,
+    const request = async () => {
+      const response = await send(`${url}/functions/v1/recognize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav', apikey: key,
+          Authorization: `Bearer ${token}`, 'x-shalinx-request-id': requestId },
+        body: wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) as ArrayBuffer,
+        signal: controller.signal,
+      });
+      return { body: await response.json(), status: response.status };
+    };
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('Recognition timed out'));
+      }, timeoutMs);
     });
-    const body = await response.json();
-    return parseRecognition(body, response.status, requestId);
+    const response = await Promise.race([request(), timeout]);
+    return parseRecognition(response.body, response.status, requestId);
   } catch {
     return { kind: 'error', message: 'Connection failed. This attempt may have counted; it will not retry automatically.', remaining: null };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

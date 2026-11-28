@@ -1,6 +1,6 @@
 # Shalinx iPhone release-candidate source (v0.6 work; packaged v0.5.0)
 
-This Expo SDK 56 / React Native / TypeScript app uses the existing Shalinx Supabase project, account UUIDs, `public.recognitions` table and `recognize` Edge Function. It is an internal test build. No public App Store submission or hosted configuration has been performed.
+This Expo SDK 56 / React Native / TypeScript app uses the Shalinx Supabase backend. It is an internal test build; the production URL and publishable key remain the defaults.
 
 ## Develop on Linux
 
@@ -34,6 +34,22 @@ npx expo start --dev-client
 
 The iPhone and computer must be able to reach the development server; use Expo's tunnel option if local networking prevents that. `eas build --platform ios --profile internal` creates a standalone internal build after device validation.
 
+### Use the staging backend on a physical iPhone
+
+Obtain the **publishable** key for Shalinx-Staging (`gmtpvsownvzssrpymmuu`) from its Supabase API Keys page. Enter it through a silent prompt, then start Metro with both overrides:
+
+```bash
+cd ~/github/Shalinx/mobile
+read -rs -p 'Staging publishable key: ' STAGING_PUBLISHABLE_KEY; echo
+EXPO_PUBLIC_SHALINX_SUPABASE_URL=https://gmtpvsownvzssrpymmuu.supabase.co \
+EXPO_PUBLIC_SHALINX_SUPABASE_PUBLISHABLE_KEY="$STAGING_PUBLISHABLE_KEY" \
+EXPO_PUBLIC_SHALINX_DISABLE_RECOGNITION=1 \
+npx expo start --dev-client --clear
+unset STAGING_PUBLISHABLE_KEY
+```
+
+Connect the installed development build to this Metro server. The overrides affect JavaScript only, so the existing development build can be used. The Supabase URL scopes the saved session, separating staging and production credentials. Both Supabase overrides must be supplied together; removing them restores production defaults. A Supabase URL override also pauses Identify locally by default. An explicitly approved recognition test on another backend can opt in with `EXPO_PUBLIC_SHALINX_ENABLE_RECOGNITION=1`; `EXPO_PUBLIC_SHALINX_DISABLE_RECOGNITION=1` always takes priority.
+
 ## Safe audio preflight
 
 The development build has **Test microphone WAV (no upload)** as an optional diagnostic. It passed on a real iPhone, and live recognition has also worked. The test never calls the Edge Function. The app captures PCM in memory through `expo-audio`, downmixes/resamples to signed little-endian 16-bit, 44,100 Hz mono, builds a RIFF/WAVE container and validates it against the same checks as the deployed function. It does not create a temporary audio file. During `npm ci`, the `postinstall` script patches `expo-audio`'s native iOS stream to use a mixing `playAndRecord` session; its stock record-only session interrupts music playing on the same phone. This patch requires a new native development build; a JavaScript reload cannot apply it. Same-phone speaker playback has been tested with the patched build.
@@ -42,10 +58,10 @@ With explicit approval for a billable recognition, sign in, tap **Identify song*
 
 History is cloud-first, in stable reverse-chronological pages. A match whose history insert fails is held in account-scoped SecureStore storage for retry; sign-out warns before discarding unsynced matches. Session data is chunked across SecureStore values to avoid per-value size limits. No audio is persisted. The trash icon deletes one recognition after confirmation. Pending deletions are held privately for retry and sync with Linux after the [deletion migration](../supabase/migrations/20261127_recognition_delete.sql) is applied.
 
-Account settings now contain a separate **Delete account** action with cross-device warning, confirmation and a fresh linked sign-in. Successful server-confirmed deletion clears this account's pending recognitions, pending song deletions and saved session. An offline second device clears its own account cache when it next verifies online. The required v0.6 migration and Edge Function are **local only**; this source is not ready for a public or existing-backend build.
+Account settings now contain a separate **Delete account** action with cross-device warning, confirmation and a fresh linked sign-in. Successful server-confirmed deletion clears this account's pending recognitions, pending song deletions and saved session. An offline second device clears its own account cache when it next verifies online. The v0.6 migrations and Edge Functions are deployed to Shalinx-Staging for validation, but not to production.
 
 The app defaults to the permanent [Privacy Policy](https://ljbuturovic.github.io/Shalinx/privacy/), [Terms of Use](https://ljbuturovic.github.io/Shalinx/terms/) and [Support](https://ljbuturovic.github.io/Shalinx/) pages. `EXPO_PUBLIC_SHALINX_PRIVACY_URL`, `EXPO_PUBLIC_SHALINX_TERMS_URL`, and `EXPO_PUBLIC_SHALINX_SUPPORT_URL` can override these for a controlled test build. The first-use screen explains the short microphone sample and AudD processing. After sign-in, users confirm age 16+, accept the Terms and acknowledge Privacy once per policy version; the record is stored in Supabase for both devices. The server-side recognition gate defaults to off until updated clients have rolled out.
 
 ## Public-release work still required
 
-Review the live schema and deploy the proposed deletion and policy migrations/Edge Functions only after staging validation. Verify Apple revocation with disposable linked accounts, policy confirmation on a physical iPhone, AudD and Supabase retention, Google production audience, App Store build/version availability, final privacy questionnaire, export compliance and a release-mode TestFlight build. This development build is not ready for external public App Store release.
+Verify Apple revocation with disposable linked accounts and policy confirmation on a physical iPhone. Then complete the production deployment review, AudD and Supabase retention checks, Google production audience, App Store build/version availability, final privacy questionnaire, export compliance and a release-mode TestFlight build. This development build is not ready for external public App Store release.

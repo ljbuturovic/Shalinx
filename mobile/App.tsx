@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, FlatList, Image, Linking, Platform,
-  Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, Image, KeyboardAvoidingView,
+  Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput,
+  useColorScheme, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -27,6 +28,9 @@ import { pcmToWav, type PcmChunk } from './src/wav';
 
 type Phase = 'idle' | 'recording' | 'recognizing';
 const LIMIT = 50;
+const RECOGNITION_DISABLED = process.env.EXPO_PUBLIC_SHALINX_DISABLE_RECOGNITION === '1' ||
+  (Boolean(process.env.EXPO_PUBLIC_SHALINX_SUPABASE_URL) &&
+    process.env.EXPO_PUBLIC_SHALINX_ENABLE_RECOGNITION !== '1');
 const accountSessionInvalid = (error: { code?: string; status?: number } | null) =>
   !!error && (error.status === 401 || error.code === 'user_not_found' ||
     error.code === 'session_not_found' || error.code === 'refresh_token_not_found');
@@ -476,6 +480,10 @@ function AppScreen() {
   const beginRecording = async (testOnly = false) => {
     const userId = ownerRef.current;
     if ((!userId && !testOnly) || busyRef.current || deletionPending) return;
+    if (!testOnly && RECOGNITION_DISABLED) {
+      setMessage('Recognition is disabled for this staging test.');
+      return;
+    }
     busyRef.current = true;
     const epoch = epochRef.current;
     const attempt = ++attemptRef.current;
@@ -516,7 +524,7 @@ function AppScreen() {
   };
 
   const openLink = (link: string | null) => {
-    if (isHttps(link)) void Linking.openURL(link!).catch(() => setMessage('Could not open song link.'));
+    if (isHttps(link)) void Linking.openURL(link!).catch(() => setMessage('Could not open link.'));
   };
 
   const confirmPolicy = async () => {
@@ -555,7 +563,10 @@ function AppScreen() {
       {session && button('Sign out', () => { void signOut(); }, phase !== 'idle' || deleteBusy)}
     </View>
     {booting ? <ActivityIndicator accessibilityLabel="Checking session" /> : !session ?
-      <View style={styles.signIn}>
+      <KeyboardAvoidingView style={styles.signInFrame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={styles.signIn} keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive">
+        {!emailMode ? <>
         <Text style={[styles.intro, { color: colors.text }]}>Recognize nearby music and share your history with Shalinx on Linux.</Text>
         <Text style={{ color: colors.muted }}>When you tap Identify song, Shalinx sends a roughly ten-second microphone sample through Supabase to AudD. Nearby voices may be captured. No background listening.</Text>
         {isHttps(PUBLIC_PAGES.privacy ?? null) && button('Privacy Policy',
@@ -571,36 +582,24 @@ function AppScreen() {
         {__DEV__ && button(phase === 'recording' ? `Testing microphone ${seconds}/10 s` :
           'Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
         {__DEV__ && phase === 'recording' && button('Cancel recording', cancelRecording)}
-        {!emailMode ? button('Email / password', () => setEmailMode(true), authBusy) : <View>
+        {button('Email / password', () => setEmailMode(true), authBusy)}
+        </> : <View>
           <TextInput accessibilityLabel="Email" autoCapitalize="none" keyboardType="email-address"
-            autoComplete="email" value={email} onChangeText={setEmail} placeholder="Email"
+            autoComplete="email" autoCorrect={false} value={email} onChangeText={setEmail} placeholder="Email"
             placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, backgroundColor: colors.panel }]} />
           <TextInput accessibilityLabel="Password" secureTextEntry autoComplete="current-password"
             value={password} onChangeText={setPassword} placeholder="Password"
             placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, backgroundColor: colors.panel }]} />
           {button('Sign in with email', () => { void emailSignIn(); }, authBusy)}
+          {button('Other sign-in options', () => setEmailMode(false), authBusy)}
         </View>}
         <Text accessibilityRole="alert" style={[styles.feedback, { color: colors.muted }]}>{message}</Text>
-      </View> : <>
-      {policyStatus && !policyStatus.accepted && <View style={[styles.details, { backgroundColor: colors.panel }]}>
-        <Text style={[styles.title, { color: colors.text }]}>Before identifying songs</Text>
-        {button('Read Terms of Use', () => openLink(PUBLIC_PAGES.terms))}
-        {button('Read Privacy Policy', () => openLink(PUBLIC_PAGES.privacy))}
-        {([
-          ['age', 'I confirm that I am at least 16 years old.'],
-          ['terms', 'I have read and accept the Terms of Use.'],
-          ['privacy', 'I have read and acknowledge the Privacy Policy.'],
-        ] as const).map(([field, label]) => <Pressable key={field} accessibilityRole="checkbox"
-          accessibilityState={{ checked: policyChecks[field] }} accessibilityLabel={label}
-          onPress={() => setPolicyChecks(previous => ({ ...previous, [field]: !previous[field] }))}
-          style={styles.button}><Text style={{ color: colors.text }}>
-            {policyChecks[field] ? '☑' : '☐'} {label}</Text></Pressable>)}
-        {button(policyBusy ? 'Saving confirmation…' : 'Confirm for this account',
-          () => { void confirmPolicy(); }, policyBusy || !Object.values(policyChecks).every(Boolean), true)}
-      </View>}
+      </ScrollView>
+      </KeyboardAvoidingView> : <>
       {button(phase === 'recording' ? `Recording ${seconds}/10 s` :
-        phase === 'recognizing' ? 'Identifying…' : 'Identify song',
-      () => { void beginRecording(); }, phase !== 'idle' || deleteBusy || deletionPending, true)}
+        phase === 'recognizing' ? 'Identifying…' :
+          RECOGNITION_DISABLED ? 'Recognition paused for staging' : 'Identify song',
+      () => { void beginRecording(); }, phase !== 'idle' || deleteBusy || deletionPending || RECOGNITION_DISABLED, true)}
       {phase === 'recording' && button('Cancel recording', cancelRecording)}
       {__DEV__ && button('Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
       <Text accessibilityRole="alert" style={[styles.feedback, { color: colors.text }]}>{message || 'Play music near your iPhone, then tap Identify song.'}</Text>
@@ -632,6 +631,22 @@ function AppScreen() {
         {button('Delete recognition', () => confirmDelete(selected))}
         {button('Close details', () => setSelected(null))}
       </View>}
+      {policyStatus && !policyStatus.accepted && <View style={[styles.details, styles.policyDetails, { backgroundColor: colors.panel }]}>
+        <Text style={[styles.title, { color: colors.text }]}>Before identifying songs</Text>
+        {button('Read Terms of Use', () => openLink(PUBLIC_PAGES.terms))}
+        {button('Read Privacy Policy', () => openLink(PUBLIC_PAGES.privacy))}
+        {([
+          ['age', 'I confirm that I am at least 16 years old.'],
+          ['terms', 'I have read and accept the Terms of Use.'],
+          ['privacy', 'I have read and acknowledge the Privacy Policy.'],
+        ] as const).map(([field, label]) => <Pressable key={field} accessibilityRole="checkbox"
+          accessibilityState={{ checked: policyChecks[field] }} accessibilityLabel={label}
+          onPress={() => setPolicyChecks(previous => ({ ...previous, [field]: !previous[field] }))}
+          style={styles.button}><Text style={{ color: colors.text }}>
+            {policyChecks[field] ? '☑' : '☐'} {label}</Text></Pressable>)}
+        {button(policyBusy ? 'Saving confirmation…' : 'Confirm for this account',
+          () => { void confirmPolicy(); }, policyBusy || !Object.values(policyChecks).every(Boolean), true)}
+      </View>}
     </>}
   </SafeAreaView>;
 }
@@ -648,6 +663,7 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: '#315fc4', borderColor: '#315fc4', paddingVertical: 15 },
   disabled: { opacity: 0.5 }, buttonText: { color: '#315fc4', fontSize: 15, fontWeight: '600' },
   primaryText: { color: '#ffffff', fontSize: 19 },
+  signInFrame: { flex: 1 },
   signIn: { paddingTop: 24, gap: 8 }, intro: { fontSize: 17, lineHeight: 24, marginBottom: 18 },
   apple: { height: 48, width: '100%', marginBottom: 8 },
   input: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, padding: 12, marginBottom: 8 },
@@ -663,4 +679,5 @@ const styles = StyleSheet.create({
   rowText: { flex: 1 }, title: { fontSize: 15, fontWeight: '600' },
   footer: { paddingVertical: 8, fontSize: 12 },
   details: { position: 'absolute', left: 10, right: 10, bottom: 32, borderRadius: 12, padding: 18, borderWidth: 1, borderColor: '#cbd5e1', gap: 7 },
+  policyDetails: { zIndex: 2, maxHeight: '90%' },
 });
