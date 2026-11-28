@@ -12,7 +12,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.buturovic.shalinx",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -30,7 +30,9 @@
       ],
       "expo-web-browser",
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-font",
+      "expo-asset"
     ],
     "extra": {
       "eas": {
