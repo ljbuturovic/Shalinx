@@ -503,9 +503,6 @@ function AppScreen() {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) throw new Error('Allow microphone access in iPhone Settings to identify nearby music.');
       if (epoch !== epochRef.current || attempt !== attemptRef.current || ownerRef.current !== userId) return;
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true,
-        interruptionMode: 'mixWithOthers', shouldRouteThroughEarpiece: false });
-      if (epoch !== epochRef.current || attempt !== attemptRef.current || ownerRef.current !== userId) return;
       chunksRef.current = [];
       captureRef.current = true;
       await stream.start();
