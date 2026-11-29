@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "shalinx"
 version = "0.6.0"
-description = "Recognize music playing on a Linux desktop"
+description = "Recognize music playing on a Linux desktop; sync with music recognized on iPhone"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
