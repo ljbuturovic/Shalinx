@@ -4,5 +4,8 @@
     "development": {"developmentClient": true, "distribution": "internal", "ios": {"simulator": false}},
     "internal": {"distribution": "internal", "ios": {"simulator": false}},
     "production": {"distribution": "store"}
+  },
+  "submit": {
+    "production": {"ios": {"ascAppId": "6839023815"}}
   }
 }
