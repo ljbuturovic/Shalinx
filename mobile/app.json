@@ -12,7 +12,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.buturovic.shalinx",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {
