@@ -60,7 +60,7 @@ On the first sign-in with older unassociated local history, Shalinx asks whether
 
 The app stores Supabase access and refresh tokens in Linux Secret Service when available. Otherwise it uses a private `0600` file in `~/.local/state/shalinx` (or `XDG_STATE_HOME/shalinx`) inside a `0700` directory. This fallback protects against other local users but is not encrypted against someone with access to your Linux account. It never stores passwords, provider tokens, AudD tokens or audio recordings in SQLite.
 
-### Account deletion (v0.6 client candidate)
+### Account deletion (v0.6)
 
 **Account → Delete account** requests a fresh linked sign-in and explicit confirmation. Once the server confirms deletion, Shalinx removes that account's local history and saved credentials; other connected devices remove their copies on their next online account check. Anonymous local history and other accounts' rows remain. Offline devices cannot be wiped instantly. If the server cannot confirm completion, retry from Account settings or contact support; recognition is blocked while deletion is pending. This action is distinct from deleting one song or signing out. The account-deletion endpoint and migration are deployed to production.
 
