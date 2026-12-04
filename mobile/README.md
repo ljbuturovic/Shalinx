@@ -20,9 +20,9 @@ The app uses `com.buturovic.shalinx`, scheme `shalinx`, and Google redirect `sha
 
 ## Sign-in and account creation
 
-Under **Sign in or create an account.**, choose Apple or Google. A new account is created automatically on first sign-in with either provider; returning users use the same buttons. **Sign in with provided credentials.** is a separate section for users who have been issued an email and password by the Shalinx administrator. The app does not offer email/password registration. Account settings retain **Delete account**, which requires fresh verification with a linked sign-in method.
+Under **Sign in or create an account.**, choose Apple or Google. A new account is created automatically on first sign-in with either provider; returning users use the same buttons. Explicit Google sign-in displays the account chooser each time. **Sign in with provided credentials.** is a separate section for users who have been issued an email and password by the Shalinx administrator. The app does not offer email/password registration. Account settings retain **Delete account**, which requires fresh verification with a linked sign-in method.
 
-The EAS project is linked as `@ljubomir/shalinx` (project ID `6a9a88f8-834a-4c03-b67a-0051f5e6239a`). Production-mode [iOS 0.6.1 build 8](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/45d7672a-10d8-470f-9b9e-637b26652516) finished and was uploaded to App Store Connect for TestFlight processing. It matches the Linux source version. A physical iPhone is registered under Apple Team `KUUW394LCN`. The [latest development build](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/227ebf9b-85f8-434a-b736-76d9e9aa2d1a) finished on 2026-11-27 for `com.buturovic.shalinx` (v0.5.0, build number 2). It includes the Home Screen icon and a native audio session patch that has been tested while music plays through the same iPhone speaker. For a later development rebuild, run:
+The EAS project is linked as `@ljubomir/shalinx` (project ID `6a9a88f8-834a-4c03-b67a-0051f5e6239a`). Production-mode [iOS 0.6.1 build 9](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/863ae41c-d3d5-4915-af49-7086340d492e) is valid in TestFlight. It matches the Linux source version. A physical iPhone is registered under Apple Team `KUUW394LCN`. The [latest development build](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/227ebf9b-85f8-434a-b736-76d9e9aa2d1a) finished on 2026-11-27 for `com.buturovic.shalinx` (v0.5.0, build number 2). It includes the Home Screen icon and a native audio session patch that has been tested while music plays through the same iPhone speaker. For a later development rebuild, run:
 
 ```bash
 cd ~/github/Shalinx/mobile
@@ -68,4 +68,4 @@ The app defaults to the permanent [Privacy Policy](https://ljbuturovic.github.io
 
 ## Public-release work still required
 
-Before an external App Store release, confirm the Google production audience, final privacy questionnaire, export compliance, and App Store review requirements. After Apple finishes processing, build 8 can be tested in TestFlight and later selected for App Store submission.
+Before an external App Store release, confirm the Google production audience, final privacy questionnaire, export compliance, and App Store review requirements. Build 9 can be tested in TestFlight and later selected for App Store submission.
