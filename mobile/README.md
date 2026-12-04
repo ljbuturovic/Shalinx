@@ -1,4 +1,4 @@
-# Shalinx iPhone v0.6.0 release-candidate source
+# Shalinx iPhone v0.6.1 release-candidate source
 
 This Expo SDK 57 / React Native / TypeScript app uses the Shalinx Supabase backend. The production URL and publishable key remain the defaults.
 
@@ -22,7 +22,7 @@ The app uses `com.buturovic.shalinx`, scheme `shalinx`, and Google redirect `sha
 
 Under **Sign in or create an account.**, choose Apple or Google. A new account is created automatically on first sign-in with either provider; returning users use the same buttons. **Sign in with provided credentials.** is a separate section for users who have been issued an email and password by the Shalinx administrator. The app does not offer email/password registration. Account settings retain **Delete account**, which requires fresh verification with a linked sign-in method.
 
-The EAS project is linked as `@ljubomir/shalinx` (project ID `6a9a88f8-834a-4c03-b67a-0051f5e6239a`). Production-mode [iOS 0.6.0 build 7](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/18816fda-766c-435d-a5a3-9b1305c74887) finished successfully and is ready for TestFlight upload; it has not been submitted to App Store Connect. A physical iPhone is registered under Apple Team `KUUW394LCN`. The [latest development build](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/227ebf9b-85f8-434a-b736-76d9e9aa2d1a) finished on 2026-11-27 for `com.buturovic.shalinx` (v0.5.0, build number 2). It includes the Home Screen icon and a native audio session patch that has been tested while music plays through the same iPhone speaker. For a later development rebuild, run:
+The EAS project is linked as `@ljubomir/shalinx` (project ID `6a9a88f8-834a-4c03-b67a-0051f5e6239a`). Production-mode [iOS 0.6.0 build 7](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/18816fda-766c-435d-a5a3-9b1305c74887) was uploaded to TestFlight. Version 0.6.1 build 8 is being prepared to match the Linux package version. A physical iPhone is registered under Apple Team `KUUW394LCN`. The [latest development build](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/227ebf9b-85f8-434a-b736-76d9e9aa2d1a) finished on 2026-11-27 for `com.buturovic.shalinx` (v0.5.0, build number 2). It includes the Home Screen icon and a native audio session patch that has been tested while music plays through the same iPhone speaker. For a later development rebuild, run:
 
 ```bash
 cd ~/github/Shalinx/mobile
