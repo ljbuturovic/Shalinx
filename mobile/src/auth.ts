@@ -16,7 +16,7 @@ export async function signInWithGoogle(expectedUserId?: string): Promise<void> {
     data => Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, data));
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google', options: { redirectTo: GOOGLE_REDIRECT, skipBrowserRedirect: true,
-      ...(expectedUserId ? { queryParams: { prompt: 'select_account' } } : {}) },
+      queryParams: { prompt: 'select_account' } },
   });
   if (error || !data.url) throw new Error('Google sign-in is unavailable.');
   const authorization = new URL(data.url);

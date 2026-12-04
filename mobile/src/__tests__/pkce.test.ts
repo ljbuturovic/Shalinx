@@ -26,10 +26,12 @@ test('Supabase OAuth URL uses an S256 challenge with the configured PKCE flow', 
   });
   const { data, error } = await auth.signInWithOAuth({ provider: 'google', options: {
     redirectTo: 'shalinx://auth/callback', skipBrowserRedirect: true,
+    queryParams: { prompt: 'select_account' },
   } });
   assert.equal(error, null);
   const url = new URL(data.url!);
   assert.equal(url.searchParams.get('code_challenge_method'), 's256');
   assert.equal(url.searchParams.get('redirect_to'), 'shalinx://auth/callback');
+  assert.equal(url.searchParams.get('prompt'), 'select_account');
   assert.ok(url.searchParams.get('code_challenge'));
 });
