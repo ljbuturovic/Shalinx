@@ -26,7 +26,7 @@ pipx install --force .
 
 If `shalinx` is not found after installation, run `pipx ensurepath` and start a new shell. Use **Sign in** to create an account with Apple or Google, or sign in with administrator-provided email/password credentials; no AudD token is needed on your computer.
 
-The packaged version in this checkout is v0.6.0. To test source changes before a new PyPI release, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
+The packaged version in this checkout is v0.6.1. To test source changes before a new PyPI release, run `uv run shalinx` from this checkout, or install it in an isolated environment with `pipx install --force .`.
 
 Play a song through the computer's default audio output, then click **Identify song**. The app records the output monitor, not the microphone. The compact history table fills most of the window; click a column header to sort, including chronological sorting by **Release date**. Double-click a song to open its link in your default browser, or click its trash icon to remove it after confirmation. The Linux window uses the Shalinx iPhone icon beside its title and shows the latest result only after a recognition.
 
