@@ -12,7 +12,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.buturovic.shalinx",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -32,7 +32,15 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "enableSceneSupport": true
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {

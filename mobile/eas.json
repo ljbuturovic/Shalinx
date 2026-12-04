@@ -3,7 +3,7 @@
   "build": {
     "development": {"developmentClient": true, "distribution": "internal", "ios": {"simulator": false}},
     "internal": {"distribution": "internal", "ios": {"simulator": false}},
-    "production": {"distribution": "store"}
+    "production": {"distribution": "store", "ios": {"image": "macos-tahoe-26.6-xcode-27.0"}}
   },
   "submit": {
     "production": {"ios": {"ascAppId": "6839023815"}}
