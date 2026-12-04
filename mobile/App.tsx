@@ -570,6 +570,8 @@ function AppScreen() {
           () => { void Linking.openURL(PUBLIC_PAGES.privacy!); })}
         {isHttps(PUBLIC_PAGES.terms ?? null) && button('Terms of Use',
           () => { void Linking.openURL(PUBLIC_PAGES.terms!); })}
+        <Text style={[styles.section, { color: colors.text }]}>Sign in or create an account.</Text>
+        <Text style={{ color: colors.muted }}>New accounts are created automatically when you sign in with Apple or Google.</Text>
         {Platform.OS === 'ios' && <AppleAuthentication.AppleAuthenticationButton
           buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
           buttonStyle={dark ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
@@ -579,8 +581,12 @@ function AppScreen() {
         {__DEV__ && button(phase === 'recording' ? `Testing microphone ${seconds}/10 s` :
           'Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
         {__DEV__ && phase === 'recording' && button('Cancel recording', cancelRecording)}
+        <Text style={[styles.section, { color: colors.text }]}>Sign in with provided credentials.</Text>
+        <Text style={{ color: colors.muted }}>For users who have been issued an email and password by the Shalinx administrator.</Text>
         {button('Email / password', () => setEmailMode(true), authBusy)}
         </> : <View>
+          <Text style={[styles.section, { color: colors.text }]}>Sign in with provided credentials.</Text>
+          <Text style={{ color: colors.muted }}>For users who have been issued an email and password by the Shalinx administrator.</Text>
           <TextInput accessibilityLabel="Email" autoCapitalize="none" keyboardType="email-address"
             autoComplete="email" autoCorrect={false} value={email} onChangeText={setEmail} placeholder="Email"
             placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, backgroundColor: colors.panel }]} />

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton, QWidgetAction
 
 from shalinx.database import HistoryStore
 from shalinx.cloud import Account, CloudConfig, PolicyStatus
@@ -214,9 +214,17 @@ class GuiTests(unittest.TestCase):
             window.on_providers_ready({"google": True, "apple": False})
             menu = window.sign_in_menu()
             self.assertEqual([action.text() for action in menu.actions() if action.text()],
-                             ["Apple sign-in unavailable", "Sign in with Google", "Email / password",
+                             ["Sign in or create an account.", "Apple sign-in unavailable",
+                              "Sign in with Google", "Sign in with provided credentials.",
+                              "Sign in with email",
                               "Privacy Policy", "Terms of Use", "Support"])
-            self.assertFalse(menu.actions()[0].isEnabled())
+            notes = [action.defaultWidget().text() for action in menu.actions()
+                     if isinstance(action, QWidgetAction)]
+            self.assertEqual(notes, [
+                "New accounts are created automatically when you sign in with Apple or Google.",
+                "For users who have been issued an email and password by the Shalinx administrator.",
+            ])
+            self.assertFalse(menu.actions()[1].isEnabled())
             window.on_auth_changed(Account("account-a", "a@example.com", False), "")
             self.assertEqual(window.account_button.text(), "Account")
             self.assertTrue(window.sign_in_button.isHidden())

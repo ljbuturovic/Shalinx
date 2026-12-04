@@ -18,6 +18,10 @@ npx expo config --type public
 
 The app uses `com.buturovic.shalinx`, scheme `shalinx`, and Google redirect `shalinx://auth/callback`. The Supabase URL and publishable key are public client identifiers. There is no AudD or service-role secret in this project.
 
+## Sign-in and account creation
+
+Under **Sign in or create an account.**, choose Apple or Google. A new account is created automatically on first sign-in with either provider; returning users use the same buttons. **Sign in with provided credentials.** is a separate section for users who have been issued an email and password by the Shalinx administrator. The app does not offer email/password registration. Account settings retain **Delete account**, which requires fresh verification with a linked sign-in method.
+
 The EAS project is linked as `@ljubomir/shalinx` (project ID `6a9a88f8-834a-4c03-b67a-0051f5e6239a`). A physical iPhone is registered under Apple Team `KUUW394LCN`. The [latest development build](https://expo.dev/accounts/ljubomir/projects/shalinx/builds/227ebf9b-85f8-434a-b736-76d9e9aa2d1a) finished on 2026-11-27 for `com.buturovic.shalinx` (v0.5.0, build number 2). It includes the new Home Screen icon and a native audio session patch that has been tested while music plays through the same iPhone speaker. For a later development rebuild, run:
 
 ```bash
@@ -58,7 +62,7 @@ With explicit approval for a billable recognition, sign in, tap **Identify song*
 
 History is cloud-first, in stable reverse-chronological pages. A match whose history insert fails is held in account-scoped SecureStore storage for retry; sign-out warns before discarding unsynced matches. Session data is chunked across SecureStore values to avoid per-value size limits. No audio is persisted. The trash icon deletes one recognition after confirmation. Pending deletions are held privately for retry and sync with Linux after the [deletion migration](../supabase/migrations/20261127_recognition_delete.sql) is applied.
 
-Account settings now contain a separate **Delete account** action with cross-device warning, confirmation and a fresh linked sign-in. Successful server-confirmed deletion clears this account's pending recognitions, pending song deletions and saved session. An offline second device clears its own account cache when it next verifies online. The v0.6 migrations and Edge Functions are deployed to production; this v0.6 client candidate has not yet been published.
+Account settings contain a separate **Delete account** action with cross-device warning, confirmation and a fresh linked sign-in. Successful server-confirmed deletion clears this account's pending recognitions, pending song deletions and saved session. An offline second device clears its own account cache when it next verifies online. The v0.6 migrations and Edge Functions are deployed to production.
 
 The app defaults to the permanent [Privacy Policy](https://ljbuturovic.github.io/Shalinx/privacy/), [Terms of Use](https://ljbuturovic.github.io/Shalinx/terms/) and [Support](https://ljbuturovic.github.io/Shalinx/) pages. `EXPO_PUBLIC_SHALINX_PRIVACY_URL`, `EXPO_PUBLIC_SHALINX_TERMS_URL`, and `EXPO_PUBLIC_SHALINX_SUPPORT_URL` can override these for a controlled test build. The first-use screen explains the short microphone sample and AudD processing. After sign-in, users confirm age 16+, accept the Terms and acknowledge Privacy once per policy version; the record is stored in Supabase for both devices. The server-side recognition gate defaults to off until updated clients have rolled out.
 

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem,
-    QToolButton, QVBoxLayout, QWidget,
+    QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .audio import AudioCaptureError, capture_desktop_audio
@@ -544,6 +544,17 @@ class MainWindow(QMainWindow):
         if self.oauth_busy:
             menu.addAction("Cancel browser sign-in", self.cancel_oauth)
             return menu
+
+        def add_note(message: str) -> None:
+            note = QLabel(message)
+            note.setWordWrap(True)
+            note.setFixedWidth(360)
+            note.setContentsMargins(10, 2, 10, 4)
+            action = QWidgetAction(menu)
+            action.setDefaultWidget(note)
+            menu.addAction(action)
+
+        menu.addSection("Sign in or create an account.")
         for provider, label in (("apple", "Apple"), ("google", "Google")):
             available = bool(self.cloud_config and self.provider_status.get(provider))
             action = menu.addAction(
@@ -551,8 +562,10 @@ class MainWindow(QMainWindow):
                 lambda checked=False, name=provider: self.start_oauth(name, False),
             )
             action.setEnabled(available)
-        menu.addSeparator()
-        email = menu.addAction("Email / password", self.show_sign_in)
+        add_note("New accounts are created automatically when you sign in with Apple or Google.")
+        menu.addSection("Sign in with provided credentials.")
+        add_note("For users who have been issued an email and password by the Shalinx administrator.")
+        email = menu.addAction("Sign in with email", self.show_sign_in)
         email.setEnabled(self.cloud_config is not None)
         self._add_public_page_actions(menu)
         return menu
@@ -587,8 +600,12 @@ class MainWindow(QMainWindow):
 
     def show_sign_in(self) -> None:
         dialog = QDialog(self)
-        dialog.setWindowTitle("Sign in to Shalinx")
+        dialog.setWindowTitle("Sign in with provided credentials.")
         form = QFormLayout(dialog)
+        description = QLabel("For users who have been issued an email and password by the Shalinx administrator.")
+        description.setWordWrap(True)
+        description.setMaximumWidth(400)
+        form.addRow(description)
         email = QLineEdit()
         email.setPlaceholderText("you@example.com")
         password = QLineEdit()
@@ -607,6 +624,7 @@ class MainWindow(QMainWindow):
         )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Sign in")
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
