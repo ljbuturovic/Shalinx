@@ -5,12 +5,14 @@ from importlib.metadata import version
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton, QWidgetAction
 
+from shalinx.artwork import ArtworkLoader
 from shalinx.database import HistoryStore
 from shalinx.cloud import Account, CloudConfig, PolicyStatus
 from shalinx.gui import MainWindow
@@ -155,6 +157,32 @@ class GuiTests(unittest.TestCase):
             window.on_artwork_loaded("https://lis.tn/Track?thumb", cover)
             self.assertNotEqual(item.icon().cacheKey(), placeholder_key)
             window.close()
+
+    def test_artwork_requests_are_serialized(self):
+        loader = ArtworkLoader()
+        urls = [f"https://lis.tn/track-{index}?thumb" for index in range(3)]
+
+        def failed_reply(url):
+            reply = Mock()
+            reply.request.return_value = QNetworkRequest(QUrl(url))
+            reply.error.return_value = QNetworkReply.NetworkError.ContentNotFoundError
+            return reply
+
+        with patch.object(loader.manager, "get") as get, patch(
+            "shalinx.artwork.QTimer.singleShot", side_effect=lambda _delay, callback: callback()
+        ):
+            for url in urls:
+                loader.fetch(url)
+            loader.fetch(urls[1])
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(get.call_args.args[0].transferTimeout(), 10_000)
+            loader._on_finished(failed_reply(urls[0]))
+            self.assertEqual(get.call_count, 2)
+            loader._on_finished(failed_reply(urls[1]))
+            self.assertEqual(get.call_count, 3)
+            loader._on_finished(failed_reply(urls[2]))
+            self.assertFalse(loader.pending)
+            self.assertFalse(loader.active)
 
     def test_history_and_result_are_isolated_on_sign_out(self):
         with tempfile.TemporaryDirectory() as folder:

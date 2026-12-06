@@ -1,10 +1,11 @@
 """Fetch and cache AudD song thumbnails without blocking the GUI."""
 
 import os
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import (
     QNetworkAccessManager, QNetworkDiskCache, QNetworkReply, QNetworkRequest,
@@ -30,6 +31,8 @@ class ArtworkLoader(QObject):
         self.manager = QNetworkAccessManager(self)
         self.manager.finished.connect(self._on_finished)
         self.pending: set[str] = set()
+        self.queue: deque[str] = deque()
+        self.active = False
         self.memory_cache: dict[str, QPixmap] = {}
         cache_dir = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "shalinx" / "artwork"
         try:
@@ -48,9 +51,18 @@ class ArtworkLoader(QObject):
         if url in self.pending:
             return
         self.pending.add(url)
+        self.queue.append(url)
+        self._start_next()
+
+    def _start_next(self) -> None:
+        if self.active or not self.queue:
+            return
+        url = self.queue.popleft()
+        self.active = True
         request = QNetworkRequest(QUrl(url))
         request.setAttribute(QNetworkRequest.Attribute.CacheLoadControlAttribute,
                              QNetworkRequest.CacheLoadControl.PreferCache)
+        request.setTransferTimeout(10_000)
         self.manager.get(request)
 
     def _on_finished(self, reply: QNetworkReply) -> None:
@@ -62,3 +74,5 @@ class ArtworkLoader(QObject):
                 self.memory_cache[url] = pixmap
                 self.loaded.emit(url, pixmap)
         reply.deleteLater()
+        self.active = False
+        QTimer.singleShot(150, self._start_next)
