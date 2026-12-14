@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.26"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,6 +7,8 @@ name = "shalinx"
 version = "0.6.2"
 description = "Recognize music playing on a Linux desktop; sync with music recognized on iPhone"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "PySide6-Essentials>=6.6,<7",
@@ -32,4 +34,4 @@ shalinx = "shalinx.cli:main"
 packages = ["shalinx"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/shalinx", "/README.md", "/pyproject.toml"]
+include = ["/shalinx", "/README.md", "/LICENSE", "/pyproject.toml"]

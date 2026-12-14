@@ -89,3 +89,7 @@ uv pip install --python .venv/bin/python -e .
 ```
 
 These tests do not call AudD or use an API token.
+
+## License
+
+Shalinx's original code and documentation are licensed under the [MIT License](LICENSE). Copyright (c) 2026 Ljubomir Buturovic. Third-party dependencies retain their own licenses and notices. Song metadata, linked album artwork, and external services remain subject to their providers' terms; the Shalinx license does not change those rights or obligations.
