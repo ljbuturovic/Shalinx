@@ -56,13 +56,38 @@ History rows show cover thumbnails from AudD's song links when available, includ
 
 History is stored in `${XDG_DATA_HOME:-~/.local/share}/shalinx/history.sqlite3`. The database stores the server's sanitized recognition metadata for successful hosted matches. Audio and tokens are never stored in SQLite.
 
-## Hosted recognition (v0.3)
+## Recognition routes
 
-Hosted recognition is the default. Sign in, play music, and click **Identify song**. The administrator's AudD credential stays in the Edge Function secret store; the current allowance is up to 30 attempts per user per month, subject to the server's pause switch, rate limit and global cap. Availability and limits may change. The app never retries an uncertain provider request automatically. The status bar shows the server-reported personal monthly allowance remaining after a response, along with synchronization status. A signed-out user can still view unassociated local history, but must sign in to use hosted recognition.
+There are two song recognition routes: **hosted** and **direct**. The
+Linux client defaults to the hosted route: it sends audio to the
+authenticated Supabase Edge Function, which enforces account and usage
+limits before calling AudD. The AudD credential stays in the Edge
+Function secret store. This route requires sign-in; its current
+allowance is up to 30 attempts per user per month, subject to the
+server's pause switch, rate limit and global cap. Availability and
+limits may change. The app never retries an uncertain provider request
+automatically. The status bar shows the server-reported personal
+monthly allowance remaining after a response, along with
+synchronization status. A signed-out user can still view unassociated
+local history.
 
-The public Supabase URL and publishable key are bundled in v0.3. Developers can override them with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. For explicit direct recognition with your **own** AudD credential and billing, set `SHALINX_RECOGNITION_MODE=direct` and `AUDD_API_TOKEN`; the app never silently switches to direct mode.
+The optional direct route lets a developer run the Linux client with
+their own AudD credential, independently of the hosted recognition
+endpoint and its quotas. Set `SHALINX_RECOGNITION_MODE=direct` and
+`AUDD_API_TOKEN` to send audio straight to AudD under that credential
+and its billing. The app never switches to direct mode automatically.
 
-The administrator must first run the [v0.3 SQL migration](supabase/migrations/20261126_hosted_recognition.sql), add the AudD Edge Function secret, deploy the function, test the safeguards, and then enable recognition. None of these server operations happen during client installation.
+The iPhone client supports only the hosted route.
+
+The public Supabase URL and publishable key are bundled in the
+client. On Linux, developers can override them with `SUPABASE_URL` and
+`SUPABASE_PUBLISHABLE_KEY`.
+
+To configure a new Shalinx deployment, the administrator must first
+run the [v0.3 SQL
+migration](supabase/migrations/20261126_hosted_recognition.sql), add
+the AudD Edge Function secret, deploy the function, test the
+safeguards, and then enable recognition. 
 
 ## Optional Supabase sync
 
