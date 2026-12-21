@@ -1,6 +1,28 @@
 # Shalinx
 
-Shalinx identifies music playing through your Linux desktop output. It records ten seconds from the default output monitor, sends the recording to an authenticated Supabase Edge Function for recognition, and saves successful matches in SQLite. Sign-in synchronizes history between devices. Hosted recognition availability is controlled by the project administrator.
+This is source code repo for "Shalinx". Shalinx is a Linux and iPhone
+song recognition app. Context: iPhone users have access to Shazam app
+that recognizes songs. However the app is not available for
+Linux. Therefore Linux desktop users cannot see their Shazam list on their desktops. 
+
+There are also good song recognition apps for Linux, such as SongRec
+and Mousai, but they are not available for iPhone.
+
+Hence Shalinx: a Linux and iPhone song recognition app. After you
+recognize songs on iPhone using Shalinx, you can open Shalinx on Linux
+desktop and all the songs are automatically there (assuming you use
+the same Shalinx account on both devices). It works the other way too:
+songs recognized on Linux are automatically visible in the Shalinx
+iPhone app.
+
+By default, when you tap **Identify song**, Shalinx records a ten-second
+sample from the Linux computer's audio output or the iPhone's microphone. It sends
+the sample to an authenticated Supabase Edge Function, which asks AudD
+to identify the song. Successful matches are saved to your account in
+Supabase and appear on both devices when you sign in with the same
+account. For faster loading and access during network interruptions,
+the Linux app also keeps a local SQLite copy of your history.
+The server controls hosted recognition availability and usage limits.
 
 ## Requirements
 
