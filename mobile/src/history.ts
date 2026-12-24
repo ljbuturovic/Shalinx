@@ -58,6 +58,17 @@ export async function fetchHistory(client: SupabaseClient, userId: string, curso
   return (data ?? []).filter((row): row is HistoryRow => isHistoryRow(row, userId));
 }
 
+export async function fetchHistoryCount(client: SupabaseClient, userId: string,
+                                        excludedIds: ReadonlySet<string>): Promise<number> {
+  let query = client.from('recognitions').select('id', { count: 'exact', head: true })
+    .eq('user_id', userId);
+  if (excludedIds.size) query = query.not('id', 'in', `(${[...excludedIds].join(',')})`);
+  const { count, error } = await query;
+  if (error) throw error;
+  if (count === null) throw new Error('History count unavailable.');
+  return count;
+}
+
 export async function insertHistory(client: SupabaseClient, row: HistoryRow): Promise<void> {
   const { error } = await client.from('recognitions').insert(row);
   if (!error) return;

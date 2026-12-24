@@ -97,6 +97,7 @@ class GuiTests(unittest.TestCase):
             store.add(Song("Second", "Artist B", None, None, None, {}))
             window = MainWindow(store, FakeProvider())
             self.assertEqual(window.history.rowCount(), 2)
+            self.assertEqual(window.history_heading.text(), "History (2 songs)")
             button = window.history.cellWidget(0, 5)
             self.assertFalse(button.icon().isNull())
 
@@ -108,6 +109,7 @@ class GuiTests(unittest.TestCase):
                 button.click()
             self.assertEqual([row["title"] for row in store.recent()], ["First"])
             self.assertEqual(window.history.rowCount(), 1)
+            self.assertEqual(window.history_heading.text(), "History (1 song)")
             window.close()
 
     def test_sorting_keeps_delete_action_on_its_song(self):
@@ -192,6 +194,7 @@ class GuiTests(unittest.TestCase):
             store.add(Song("Account B", "Artist", None, None, None, {}), "account-b")
             window = MainWindow(store, FakeProvider())
             self.assertEqual(window.history.item(0, 1).text(), "Local")
+            self.assertEqual(window.history_heading.text(), "History (1 song)")
             self.assertTrue(window.result_label.isHidden())
             self.assertFalse(window.windowIcon().isNull())
             self.assertFalse(window.brand_icon_label.pixmap().isNull())
@@ -199,9 +202,11 @@ class GuiTests(unittest.TestCase):
                 window.on_auth_changed(Account("account-a", "a@example.com", False), "")
             self.assertEqual(window.history.rowCount(), 1)
             self.assertEqual(window.history.item(0, 1).text(), "Account A")
+            self.assertEqual(window.history_heading.text(), "History (1 song)")
             window.show_song(Song("Account A", "Artist", None, None, "https://example.com", {}))
             window.sign_out()
             self.assertEqual(window.history.item(0, 1).text(), "Local")
+            self.assertEqual(window.history_heading.text(), "History (1 song)")
             self.assertEqual(window.result_label.text(), "")
             self.assertTrue(window.result_label.isHidden())
             self.assertFalse(window.open_button.isEnabled())

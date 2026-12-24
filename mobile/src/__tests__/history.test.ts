@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { deleteHistory, excludeDeleted, isHistoryRow, mergeHistory, newHistoryRow } from '../history';
+import { deleteHistory, excludeDeleted, fetchHistoryCount, isHistoryRow, mergeHistory, newHistoryRow } from '../history';
 
 const song = { title: 'Kao i jučer', artist: 'Azra', album: null,
   release_date: '1981', song_link: 'https://lis.tn/test' };
@@ -25,6 +25,29 @@ test('pending deletion hides only the selected event, including duplicate songs'
   const first = newHistoryRow(song, 'user-a', 'event-a');
   const second = newHistoryRow(song, 'user-a', 'event-b');
   assert.deepEqual(excludeDeleted([first, second], new Set(['event-a'])), [second]);
+});
+
+test('full history count is account scoped and excludes locally hidden rows', async () => {
+  const filters: string[] = [];
+  const query = {
+    eq(name: string, value: string) { filters.push(`${name}=${value}`); return this; },
+    not(name: string, operator: string, value: string) {
+      filters.push(`${name}.${operator}.${value}`); return this;
+    },
+    then(resolve: (value: { count: number; error: null }) => void) {
+      resolve({ count: 75, error: null });
+    },
+  };
+  const client = { from(name: string) {
+    assert.equal(name, 'recognitions');
+    return { select(columns: string, options: { count: string; head: boolean }) {
+      assert.equal(columns, 'id');
+      assert.deepEqual(options, { count: 'exact', head: true });
+      return query;
+    } };
+  } } as unknown as SupabaseClient;
+  assert.equal(await fetchHistoryCount(client, 'user-a', new Set(['event-a'])), 75);
+  assert.deepEqual(filters, ['user_id=user-a', 'id.in.(event-a)']);
 });
 
 test('cloud deletion filters by both owner and event ID', async () => {

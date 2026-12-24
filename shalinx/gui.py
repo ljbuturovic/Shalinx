@@ -192,6 +192,9 @@ class MainWindow(QMainWindow):
         self.open_button.clicked.connect(self.open_link)
         layout.addWidget(self.open_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
+        self.history_heading = QLabel("History (0 songs)")
+        self.history_heading.setObjectName("historyHeading")
+        layout.addWidget(self.history_heading)
         self.history = QTableWidget(0, 6)
         self.history.setHorizontalHeaderLabels(
             ["Recognized", "Title", "Artist", "Album", "Release date", ""]
@@ -217,6 +220,7 @@ class MainWindow(QMainWindow):
             QMainWindow { background: #f7f8fa; }
             QLabel#heading { font-size: 30px; font-weight: 700; color: #202b3a; }
             QLabel#version { color: #64748b; padding-top: 8px; }
+            QLabel#historyHeading { font-size: 14px; font-weight: 600; color: #202b3a; }
             QLabel#result { font-size: 16px; padding: 8px; background: white;
                             border: 1px solid #e3e7ed; border-radius: 8px; }
             QPushButton#identifyButton { font-size: 20px; font-weight: 600;
@@ -236,6 +240,8 @@ class MainWindow(QMainWindow):
             self.history.setSortingEnabled(False)
         records = self.store.recent(self.active_user_id)
         self.history.setRowCount(len(records))
+        count = len(records)
+        self.history_heading.setText(f"History ({count} {'song' if count == 1 else 'songs'})")
         for row_index, record in enumerate(records):
             try:
                 date = datetime.fromisoformat(record["recognized_at"]).astimezone().strftime("%Y-%m-%d %H:%M")

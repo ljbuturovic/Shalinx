@@ -3,7 +3,7 @@
     "name": "Shalinx",
     "slug": "shalinx",
     "icon": "./assets/icon.png",
-    "version": "0.6.1",
+    "version": "0.6.3",
     "scheme": "shalinx",
     "orientation": "portrait",
     "platforms": [

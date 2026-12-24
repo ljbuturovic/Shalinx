@@ -16,7 +16,7 @@ import { clearDeletedAccountLocal, deleteAccount } from './src/accountDeletion';
 import { supabase, AUTH_STORAGE_KEY, SUPABASE_URL,
   SUPABASE_PUBLISHABLE_KEY } from './src/client';
 import { secureStorage } from './src/secureStorage';
-import { deleteHistory, excludeDeleted, fetchHistory, insertHistory, mergeHistory,
+import { deleteHistory, excludeDeleted, fetchHistory, fetchHistoryCount, insertHistory, mergeHistory,
   newHistoryRow, type HistoryRow } from './src/history';
 import { clearPendingDeletes, flushPendingDeletes, forgetDelete, pendingDeleteIds,
   rememberDelete } from './src/deletions';
@@ -72,6 +72,7 @@ function AppScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rows, setRows] = useState<HistoryRow[]>([]);
+  const [historyCount, setHistoryCount] = useState<number | null>(null);
   const [selected, setSelected] = useState<HistoryRow | null>(null);
   const [latest, setLatest] = useState<Song | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -115,7 +116,7 @@ function AppScreen() {
     if (ownerRef.current !== userId) return true;
     epochRef.current++; attemptRef.current++; ownerRef.current = null;
     stopCapture(); chunksRef.current = []; busyRef.current = false;
-    setRows([]); setSelected(null); setLatest(null); setRemaining(null);
+    setRows([]); setHistoryCount(null); setSelected(null); setLatest(null); setRemaining(null);
     setMoreAvailable(false); setSession(null); setPhase('idle');
     setDeletionPending(false);
     return clearDeletedAccountLocal(userId, {
@@ -166,6 +167,18 @@ function AppScreen() {
             setMoreAvailable(updated.length === LIMIT);
           }
         }
+        try {
+          const pending = await pendingFor(userId);
+          const pendingDeletions = await pendingDeleteIds(userId);
+          const excluded = new Set([...pendingDeletions, ...hiddenIdsRef.current,
+            ...pending.map(row => row.id)]);
+          const count = await fetchHistoryCount(supabase, userId, excluded);
+          if (isCurrentAccount(ownerRef.current, epochRef.current, userId, epoch))
+            setHistoryCount(count + pending.filter(row =>
+              !pendingDeletions.includes(row.id) && !hiddenIdsRef.current.has(row.id)).length);
+        } catch {
+          // Keep the last known count while an offline history refresh is pending.
+        }
       }
     } catch {
       if (epoch === epochRef.current) setSyncMessage('History sync unavailable. Pull down to retry.');
@@ -185,7 +198,7 @@ function AppScreen() {
         chunksRef.current = [];
         cursorRef.current = null;
         hiddenIdsRef.current = new Set();
-        setRows([]); setSelected(null); setLatest(null); setRemaining(null);
+        setRows([]); setHistoryCount(null); setSelected(null); setLatest(null); setRemaining(null);
         setMoreAvailable(false); setSyncMessage(''); setPhase('idle'); setDeletionPending(false);
         setPolicyStatus(null); setPolicyChecks({ age: false, terms: false, privacy: false });
       }
@@ -259,7 +272,7 @@ function AppScreen() {
     const proceed = async () => {
       epochRef.current++;
       ownerRef.current = null;
-      setRows([]); setSelected(null); setLatest(null); setRemaining(null);
+      setRows([]); setHistoryCount(null); setSelected(null); setLatest(null); setRemaining(null);
       setPolicyStatus(null); setPolicyChecks({ age: false, terms: false, privacy: false });
       setDeletionPending(false);
       await clearPending(userId);
@@ -392,6 +405,7 @@ function AppScreen() {
           await forgetPending(userId, row.id).catch(() => {});
           if (!isCurrentAccount(ownerRef.current, epochRef.current, userId, epoch)) return;
           setRows(previous => previous.filter(item => item.id !== row.id));
+          setHistoryCount(previous => previous === null ? null : Math.max(0, previous - 1));
           setSelected(null);
           setSyncMessage('Deleting from other devices…');
           try {
@@ -455,6 +469,7 @@ function AppScreen() {
             try {
               await rememberPending(row);
               setRows(previous => mergeHistory(previous, [row], userId));
+              setHistoryCount(previous => previous === null ? null : previous + 1);
               setSyncMessage('Match saved privately; history upload will retry.');
             } catch {
               setSyncMessage('History could not be saved. Note this match before leaving.');
@@ -549,6 +564,9 @@ function AppScreen() {
     </Pressable>
   );
 
+  const displayedHistoryCount = historyCount ?? rows.length;
+  const historyLabel = `History (${displayedHistoryCount}${historyCount === null && moreAvailable ? '+' : ''} ${displayedHistoryCount === 1 ? 'song' : 'songs'})`;
+
   return <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
     <StatusBar style={dark ? 'light' : 'dark'} />
     <View style={styles.header}>
@@ -607,7 +625,7 @@ function AppScreen() {
       {__DEV__ && button('Test microphone WAV (no upload)', () => { void beginRecording(true); }, phase !== 'idle')}
       <Text accessibilityRole="alert" style={[styles.feedback, { color: colors.text }]}>{message || 'Play music near your iPhone, then tap Identify song.'}</Text>
       {latest && <Text style={[styles.latest, { color: colors.text }]} numberOfLines={2}>Latest: {latest.title} — {latest.artist}</Text>}
-      <View style={styles.listHeader}><Text style={[styles.section, { color: colors.text }]}>History</Text>
+      <View style={styles.listHeader}><Text style={[styles.section, { color: colors.text }]}>{historyLabel}</Text>
         <Text style={{ color: colors.muted }}>{loadingHistory ? 'Syncing…' : syncMessage}</Text></View>
       <FlatList data={rows} keyExtractor={item => item.id} refreshing={loadingHistory}
         onRefresh={() => { if (ownerRef.current) void refreshHistory(ownerRef.current); }}
